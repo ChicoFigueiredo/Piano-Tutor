@@ -169,7 +169,7 @@ fn n2_descartar_que_falha_mantem_o_rascunho_pendente_e_o_aviso() {
         n.rascunho_pendente().is_some(),
         "o descarte falhou: a decisão continua pendente"
     );
-    let aviso = n.aviso_de_versoes().expect("aviso visível");
+    let aviso = n.ultima_notificacao().expect("aviso visível");
     assert!(aviso.contains("Não foi possível descartar"), "{aviso}");
     n.navegar(Comando::Seguinte);
     assert!(

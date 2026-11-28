@@ -81,7 +81,7 @@ fn r1_salvar_versao_fica_bloqueado_com_dica_enquanto_ha_rascunho_pendente() {
         e.documento.as_ref().expect("doc").exportado().expect("x"),
         editado
     );
-    assert!(e.aviso_de_versoes().expect("aviso").contains("desfazer"));
+    assert!(e.ultima_notificacao().expect("aviso").contains("desfazer"));
     // Decidido o rascunho, salvar volta a valer e apaga o rascunho (agora é o trabalho dele).
     assert!(e.pode_salvar_versao());
     e.salvar_versao().expect("salva");
