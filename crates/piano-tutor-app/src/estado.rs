@@ -3,6 +3,26 @@
 
 /// Versão do aplicativo, mostrada na barra de status.
 pub const VERSAO: &str = env!("CARGO_PKG_VERSION");
+/// Commit do Piano Tutor em que o binário foi compilado (7 caracteres).
+pub const COMMIT: &str = env!("PT_COMMIT");
+/// Data do commit (AAAA-MM-DD), vazia sem git.
+pub const DATA_COMMIT: &str = env!("PT_DATA_COMMIT");
+/// Rev da bancada-casca usada no build (do `Cargo.lock`).
+pub const BANCADA: &str = env!("PT_BANCADA");
+/// Havia alterações não commitadas no build.
+pub const SUJO: bool = matches!(env!("PT_SUJO").as_bytes(), b"1");
+
+/// Identificação curta do build: versão, commit, alterações locais e rev da bancada-casca.
+#[must_use]
+pub fn identificacao() -> String {
+    let sujo = if SUJO { "+alterações" } else { "" };
+    let data = if DATA_COMMIT.is_empty() {
+        String::new()
+    } else {
+        format!(" de {DATA_COMMIT}")
+    };
+    format!("{VERSAO} · {COMMIT}{sujo}{data} · bancada {BANCADA}")
+}
 
 use crate::dedos::NomenclaturaDedos;
 
@@ -229,7 +249,7 @@ impl EstadoApp {
     /// MIDI e áudio vêm do Monitor e do serviço de som.
     pub fn textos_de_status(&self) -> [String; 3] {
         [
-            format!("Piano Tutor {VERSAO}"),
+            format!("Piano Tutor {}", identificacao()),
             if self.ribbon_recolhido {
                 "Ribbon: recolhido".to_owned()
             } else {
@@ -360,10 +380,23 @@ mod testes {
     #[test]
     fn status_mostra_versao_ribbon_e_tema() {
         let t = EstadoApp::novo().textos_de_status();
-        assert_eq!(t[0], format!("Piano Tutor {}", env!("CARGO_PKG_VERSION")));
+        assert_eq!(t[0], format!("Piano Tutor {}", identificacao()));
         assert!(t[0].contains(VERSAO));
+        assert!(t[0].contains(COMMIT));
+        assert!(t[0].contains(&format!("bancada {BANCADA}")));
         assert_eq!(t[1], "Ribbon: expandido");
         assert_eq!(t[2], "Tema: Grafite");
+    }
+
+    #[test]
+    fn identificacao_tem_commit_e_bancada_reais() {
+        assert!(!COMMIT.is_empty());
+        assert_ne!(
+            BANCADA, "?",
+            "rev da bancada-casca não achada no Cargo.lock"
+        );
+        assert!(BANCADA.len() == 7 || BANCADA == "local", "{BANCADA}");
+        assert_eq!(SUJO, identificacao().contains("+alterações"));
     }
 
     #[test]

@@ -1377,7 +1377,11 @@ impl AppCasca for AppPianoTutor {
             ROTA_SOBRE => {
                 ui.heading("Sobre o Piano Tutor");
                 ui.add_space(8.0);
-                ui.label(format!("Versão {VERSAO} (marco M1, em homologação)."));
+                ui.label(format!("Versão {VERSAO} (em homologação)."));
+                ui.label(format!(
+                    "Build: {}. Use esta linha para dizer qual versão você testou.",
+                    crate::estado::identificacao()
+                ));
                 ui.label("Professor assistido de piano e teclado, local-first.");
                 ui.label("Janela construída sobre a bancada-casca (MIT OR Apache-2.0).");
                 ui.label(

@@ -228,7 +228,7 @@ fn pintar(p: &egui::Painter, tela: Rect, a: f32, progresso: f32, status: &str, t
     p.text(
         Pos2::new(tela.right() - 16.0, tela.top() + 14.0),
         Align2::RIGHT_TOP,
-        format!("versão {}", crate::estado::VERSAO),
+        format!("versão {}", crate::estado::identificacao()),
         FontId::proportional(12.0),
         com_alfa(suave, a * 0.8),
     );
