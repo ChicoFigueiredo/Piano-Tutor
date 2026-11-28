@@ -30,13 +30,16 @@ const VERMELHO: Color32 = Color32::from_rgb(235, 100, 100);
 const MAX_ERROS_NA_TELA: usize = 8;
 const AMARELO: Color32 = Color32::from_rgb(230, 190, 70);
 
-fn cor_do_tom(t: Tom) -> Option<Color32> {
-    match t {
-        Tom::Bom => Some(VERDE),
-        Tom::Ruim => Some(VERMELHO),
-        Tom::Aviso => Some(AMARELO),
-        Tom::Neutro => None,
-    }
+/// Cor do Tom do feedback, pedida ao Tema ativo da casca (sucesso, perigo, aviso).
+/// `Neutro` mantém a cor padrão do texto.
+fn cor_do_tom(ctx: &bancada_casca::egui::Context, t: Tom) -> Option<Color32> {
+    let tom = match t {
+        Tom::Bom => bancada_casca::Tom::Sucesso,
+        Tom::Ruim => bancada_casca::Tom::Perigo,
+        Tom::Aviso => bancada_casca::Tom::Aviso,
+        Tom::Neutro => return None,
+    };
+    Some(bancada_casca::TemaAtivo::cor_do_tom(ctx, tom).texto)
 }
 
 /// Toca o gabarito do exercício atual (frase, sequência ou acordes).
@@ -823,7 +826,7 @@ fn desenhar_atalhos(ui: &mut Ui) {
 fn desenhar_feedback(ui: &mut Ui, e: &EstadoExercicios) {
     let texto = e.feedback_texto();
     let mut t = RichText::new(texto).size(20.0).strong();
-    if let Some(c) = cor_do_tom(e.tentativa.feedback.tom()) {
+    if let Some(c) = cor_do_tom(ui.ctx(), e.tentativa.feedback.tom()) {
         t = t.color(c);
     }
     ui.label(t);
