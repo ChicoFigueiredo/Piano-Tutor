@@ -457,6 +457,55 @@ impl AppPianoTutor {
         self.config_som_vista = Some(self.som.config_teclado());
     }
 
+    /// Controle "Dedos" do Ribbon. Fora do modo compacto vai em duas colunas: nomenclatura
+    /// (com a legenda) e, ao lado, o mapa em todas as teclas com o modo logo abaixo.
+    fn desenhar_controle_dedos(&mut self, ui: &mut egui::Ui, compacto: bool) {
+        let atual = self.estado.nomenclatura_dedos();
+        let escolha = if compacto {
+            seletor_dedos(ui, atual, true)
+        } else {
+            ui.vertical(|ui| seletor_dedos(ui, atual, false)).inner
+        };
+        if let Some(n) = escolha {
+            self.trocar_dedos(n);
+        }
+        if compacto {
+            self.desenhar_mapa_dedos(ui, true);
+        } else {
+            ui.vertical(|ui| self.desenhar_mapa_dedos(ui, false));
+        }
+    }
+
+    /// "Em todas as teclas" com a tônica e, quando ligado, o modo do mapa.
+    fn desenhar_mapa_dedos(&mut self, ui: &mut egui::Ui, compacto: bool) {
+        if let Some(m) = seletor_mapa_dedos(ui, self.espelho.mapa_dedos) {
+            self.trocar_mapa_dedos(m);
+        }
+        if self.espelho.mapa_dedos.is_some() {
+            let atual = self.espelho.modo_mapa;
+            let mut modo = atual;
+            egui::ComboBox::from_id_salt("piano.modo-mapa")
+                .width(if compacto { 120.0 } else { 190.0 })
+                .selected_text(modo.nome())
+                .show_ui(ui, |ui| {
+                    for m in crate::dedos::MODOS_MAPA {
+                        ui.selectable_value(&mut modo, m, m.nome());
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "Escala em todas as oitavas: dedilhado contínuo (o 5 só entra no fim da \
+                         escala; as teclas fora dela mostram o dedo da escala cromática, num \
+                         círculo mais claro). Uma oitava: cada mão faz a escala de uma oitava, \
+                         com o 5 na ponta. Cinco dedos: um dedo por tecla na tônica.",
+                );
+            if modo != atual {
+                self.espelho.modo_mapa = modo;
+                self.gravar_exibicao();
+            }
+        }
+    }
+
     /// Troca a nomenclatura dos dedos no teclado e grava nas preferências de exibição.
     pub fn trocar_dedos(&mut self, n: NomenclaturaDedos) {
         self.estado.definir_nomenclatura_dedos(n);
@@ -1519,35 +1568,12 @@ impl AppCasca for AppPianoTutor {
             return;
         }
         if id == acoes::CONTROLE_DEDOS {
-            let atual = self.estado.nomenclatura_dedos();
-            if let Some(n) = seletor_dedos(ui, atual, compacto) {
-                self.trocar_dedos(n);
-            }
-            if let Some(m) = seletor_mapa_dedos(ui, self.espelho.mapa_dedos) {
-                self.trocar_mapa_dedos(m);
-            }
-            if self.espelho.mapa_dedos.is_some() {
-                let atual = self.espelho.modo_mapa;
-                let mut modo = atual;
-                egui::ComboBox::from_id_salt("piano.modo-mapa")
-                    .width(if compacto { 120.0 } else { 190.0 })
-                    .selected_text(modo.nome())
-                    .show_ui(ui, |ui| {
-                        for m in crate::dedos::MODOS_MAPA {
-                            ui.selectable_value(&mut modo, m, m.nome());
-                        }
-                    })
-                    .response
-                    .on_hover_text(
-                        "Escala em todas as oitavas: dedilhado contínuo (o 5 só entra no fim da \
-                         escala; as teclas fora dela mostram o dedo da escala cromática, num \
-                         círculo mais claro). Uma oitava: cada mão faz a escala de uma oitava, \
-                         com o 5 na ponta. Cinco dedos: um dedo por tecla na tônica.",
-                    );
-                if modo != atual {
-                    self.espelho.modo_mapa = modo;
-                    self.gravar_exibicao();
-                }
+            // Clássico: duas colunas de no máximo duas linhas, para caber na altura do Ribbon
+            // sem cortar a última combo (nomenclatura | mapa e modo). Simples: tudo em linha.
+            if compacto {
+                self.desenhar_controle_dedos(ui, true);
+            } else {
+                ui.horizontal_top(|ui| self.desenhar_controle_dedos(ui, false));
             }
             return;
         }
@@ -2748,5 +2774,24 @@ mod testes {
         ));
         assert!(super::rota_tem_controles_da_aula("cursos:fabrica:licao-1"));
         assert!(super::rota_tem_controles_da_aula(ROTA_EXERCICIOS));
+    }
+
+    /// O controle "Dedos" do Ribbon clássico, com o mapa ligado, cabe na altura das Ações
+    /// (três botões pequenos): a combo do modo não pode ficar cortada.
+    #[test]
+    fn controle_dedos_com_mapa_cabe_na_altura_do_ribbon() {
+        let mut c = casca();
+        c.app.espelho.mapa_dedos = Some(0);
+        let ctx = Context::default();
+        let mut altura = f32::MAX;
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let r = ui.vertical(|ui| {
+                c.app
+                    .desenhar_controle_ribbon(ui, acoes::CONTROLE_DEDOS, false)
+            });
+            altura = r.response.rect.height();
+        })
+        .drop_without_applying_deltas();
+        assert!(altura <= 66.0, "controle Dedos com {altura} px de altura");
     }
 }
