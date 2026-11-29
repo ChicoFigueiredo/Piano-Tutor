@@ -716,9 +716,13 @@ impl AppPianoTutor {
         let mut escolhido = None;
         ui.horizontal(|ui| {
             ui.label("Curso:");
+            // A largura é a que sobra no menu lateral (o usuário a define); o texto escolhido
+            // trunca com "…" em vez de alargar o painel.
+            let largura = ui.available_width().max(60.0);
             egui::ComboBox::from_id_salt("seletor-de-curso")
                 .selected_text(opcoes[atual.min(opcoes.len() - 1)].0.as_str())
-                .width(320.0)
+                .width(largura)
+                .truncate()
                 .show_ui(ui, |ui| {
                     // Com vários Cursos, uma caixa de pesquisa filtra a lista pelo nome ou autor.
                     let id_filtro = egui::Id::new("seletor-de-curso-filtro");

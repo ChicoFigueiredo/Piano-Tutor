@@ -1830,6 +1830,34 @@ mod testes {
     }
 
     #[test]
+    fn a_largura_do_menu_lateral_e_gravada_e_volta_na_proxima_execucao() {
+        use bancada_casca::EstiloMenu;
+        let dados = tempfile::tempdir().expect("dados");
+        let (mut c, ctx) = abrir_como_o_executavel(dados.path());
+        for i in 0..3 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        let mut p = c.preferencias();
+        p.largura_menu = Some(310.0);
+        c.aplicar_preferencias(&p);
+        // Uma mudança qualquer faz a casca avisar e o app gravar o JSON inteiro.
+        c.definir_estilo_menu(EstiloMenu::Plano);
+        for i in 3..8 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        assert!((c.estado.largura_do_menu() - 310.0).abs() < 1.0);
+        drop(c);
+        let salvas = preferencias_da_janela_em(dados.path()).expect("gravadas");
+        assert_eq!(salvas.largura_menu, Some(310.0));
+        let (mut c, ctx) = abrir_como_o_executavel(dados.path());
+        for i in 0..4 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        assert_eq!(c.preferencias().largura_menu, Some(310.0));
+        assert!((c.estado.largura_do_menu() - 310.0).abs() < 1.0);
+    }
+
+    #[test]
     fn estilo_do_menu_e_grupos_abertos_sao_gravados_com_a_primeira_mudanca_e_voltam() {
         use bancada_casca::EstiloMenu;
         let dados = tempfile::tempdir().expect("dados");
