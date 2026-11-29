@@ -1,7 +1,7 @@
 //! O registro de ações e as abas do Ribbon, como dados puros (sem janela).
 
 use crate::dedos::NOMENCLATURAS;
-use crate::estado::{EstadoApp, TEMAS, ids};
+use crate::estado::{EstadoApp, FAMILIA_ALTO_CONTRASTE, TEMAS, ids};
 use bancada_casca::egui::Key;
 use bancada_casca::{Aba, Acao, Atalho, Grupo, ids as ids_casca};
 
@@ -85,9 +85,22 @@ pub fn acoes(estado: &EstadoApp) -> Vec<Acao> {
 
 /// As abas do Ribbon: Início e Exibir. As ações `casca.*` são da casca.
 pub fn abas() -> Vec<Aba> {
-    let ids_dos_temas: Vec<String> = TEMAS.iter().map(|t| ids::tema(t.id)).collect();
+    let ids_dos_temas: Vec<(bool, String)> = TEMAS
+        .iter()
+        .map(|t| (t.familia == FAMILIA_ALTO_CONTRASTE, ids::tema(t.id)))
+        .collect();
     let mut grupo_tema: Vec<&str> = vec![ids::TEMA_ALTERNAR];
-    grupo_tema.extend(ids_dos_temas.iter().map(String::as_str));
+    grupo_tema.extend(
+        ids_dos_temas
+            .iter()
+            .filter(|(alto, _)| !alto)
+            .map(|(_, id)| id.as_str()),
+    );
+    let grupo_contraste: Vec<&str> = ids_dos_temas
+        .iter()
+        .filter(|(alto, _)| *alto)
+        .map(|(_, id)| id.as_str())
+        .collect();
     let ids_dos_dedos: Vec<String> = NOMENCLATURAS.iter().map(|n| ids::dedos(*n)).collect();
     let grupo_dedos: Vec<&str> = ids_dos_dedos.iter().map(String::as_str).collect();
 
@@ -134,6 +147,7 @@ pub fn abas() -> Vec<Aba> {
             .grupo(Grupo::novo("ajuda", "Ajuda", &[ids::SOBRE]).icone("sobre")),
         Aba::nova("exibir", "Exibir", "E")
             .grupo(Grupo::novo("tema", "Tema", &grupo_tema).icone("tema"))
+            .grupo(Grupo::novo("contraste", FAMILIA_ALTO_CONTRASTE, &grupo_contraste).icone("tema"))
             .grupo(Grupo::novo("dedos-exibir", "Dedilhado", &grupo_dedos).icone("dedos"))
             .grupo(
                 Grupo::novo(
@@ -206,13 +220,16 @@ mod testes {
             "piano.tema.ebano",
             "piano.tema.grafite",
             "piano.tema.executivo",
+            "piano.tema.contraste-claro",
+            "piano.tema.contraste-escuro",
+            "piano.tema.contraste-ambar",
             "piano.dedos.numeros",
             "piano.dedos.letras",
             "piano.dedos.ingles-antigo",
         ] {
             assert!(l.get(id).is_some(), "falta a ação {id}");
         }
-        assert_eq!(l.len(), 21);
+        assert_eq!(l.len(), 24);
         let ids: HashSet<&str> = l.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids.len(), l.len());
         assert!(ids.iter().all(|i| i.starts_with("piano.")));

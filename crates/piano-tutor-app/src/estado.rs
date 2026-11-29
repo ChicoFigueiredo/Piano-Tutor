@@ -31,29 +31,54 @@ use crate::dedos::NomenclaturaDedos;
 pub struct TemaApp {
     pub id: &'static str,
     pub nome: &'static str,
+    /// Família do `temas.json`; o Ribbon agrupa por ela.
+    pub familia: &'static str,
 }
 
+/// Família dos temas de contraste AAA (grupo próprio na aba Exibir).
+pub const FAMILIA_ALTO_CONTRASTE: &str = "Alto contraste";
+
 /// Temas, na ordem em que "Alternar tema" os percorre. O primeiro é o inicial.
-pub const TEMAS: [TemaApp; 5] = [
+pub const TEMAS: [TemaApp; 8] = [
     TemaApp {
         id: "grafite",
         nome: "Grafite",
+        familia: "Executivos",
     },
     TemaApp {
         id: "executivo",
         nome: "Executivo",
+        familia: "Executivos",
     },
     TemaApp {
         id: "noite",
         nome: "Noite",
+        familia: "Padrão",
     },
     TemaApp {
         id: "claro",
         nome: "Claro",
+        familia: "Padrão",
     },
     TemaApp {
         id: "ebano",
         nome: "Ébano",
+        familia: "Escuros",
+    },
+    TemaApp {
+        id: "contraste-claro",
+        nome: "Alto contraste claro",
+        familia: FAMILIA_ALTO_CONTRASTE,
+    },
+    TemaApp {
+        id: "contraste-escuro",
+        nome: "Alto contraste escuro",
+        familia: FAMILIA_ALTO_CONTRASTE,
+    },
+    TemaApp {
+        id: "contraste-ambar",
+        nome: "Alto contraste âmbar",
+        familia: FAMILIA_ALTO_CONTRASTE,
     },
 ];
 
@@ -266,7 +291,7 @@ pub const BOAS_VINDAS: [&str; 5] = [
     "Monitor MIDI: escolha a porta do teclado, conecte e acompanhe os eventos e o log da sessão. Sem dispositivo, o teclado de 61 teclas funciona em simulação (mouse e teclado do PC).",
     "Timbres: SoundFont, piano ou segundo timbre, volume e Pânico (Ctrl+. corta todo o som).",
     "Ctrl+F1 recolhe ou expande o Ribbon. Ctrl+T alterna o tema. Ctrl+K abre a paleta de ações.",
-    "A aba Exibir tem os cinco temas (Grafite, Executivo, Noite, Claro e Ébano) e os modos do Ribbon.",
+    "A aba Exibir tem os oito temas (Grafite, Executivo, Noite, Claro, Ébano e os três de Alto contraste AAA) e os modos do Ribbon.",
 ];
 
 #[cfg(test)]
@@ -286,7 +311,16 @@ mod testes {
         let vistos: Vec<&str> = (0..TEMAS.len()).map(|_| e.alternar_tema().id).collect();
         assert_eq!(
             vistos,
-            vec!["executivo", "noite", "claro", "ebano", "grafite"]
+            vec![
+                "executivo",
+                "noite",
+                "claro",
+                "ebano",
+                "contraste-claro",
+                "contraste-escuro",
+                "contraste-ambar",
+                "grafite"
+            ]
         );
         assert_eq!(e.tema_atual().id, "grafite");
     }
@@ -320,10 +354,10 @@ mod testes {
         assert_eq!(e.tema_atual().id, "ebano");
         assert_eq!(
             e.executar(ids::TEMA_ALTERNAR),
-            Some(Efeito::TrocarTema("grafite"))
+            Some(Efeito::TrocarTema("contraste-claro"))
         );
         assert_eq!(e.executar("piano.tema.inexistente"), None);
-        assert_eq!(e.tema_atual().id, "grafite");
+        assert_eq!(e.tema_atual().id, "contraste-claro");
     }
 
     #[test]
