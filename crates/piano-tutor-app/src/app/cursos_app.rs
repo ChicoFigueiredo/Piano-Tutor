@@ -277,12 +277,12 @@ pub(super) struct AulaDoProfessor {
 impl AppPianoTutor {
     // --- menu, trilha e rotas ---------------------------------------------------------------
 
-    /// O grupo "Cursos" do menu lateral: a Ficha e a Árvore do Curso escolhido.
-    pub(super) fn grupo_cursos(&self) -> GrupoNavegacao {
+    /// O item "Cursos" do menu lateral: abre a Ficha e leva a Árvore do Curso escolhido.
+    pub(super) fn item_cursos(&self) -> ItemNavegacao {
         let curso = self.cursos.curso_selecionado();
         let vazio = crate::cursos::ProgressoCurso::default();
         let progresso = self.cursos.progresso_de(&curso.id).unwrap_or(&vazio);
-        arvore_curso::grupo_cursos(
+        arvore_curso::item_cursos(
             curso,
             progresso,
             self.cursos.usar_nao_revisado,
@@ -605,7 +605,23 @@ impl AppPianoTutor {
                 .selected_text(opcoes[atual.min(opcoes.len() - 1)].0.as_str())
                 .width(320.0)
                 .show_ui(ui, |ui| {
+                    // Com vários Cursos, uma caixa de pesquisa filtra a lista pelo nome ou autor.
+                    let id_filtro = egui::Id::new("seletor-de-curso-filtro");
+                    let mut filtro: String =
+                        ui.data_mut(|d| d.get_temp(id_filtro).unwrap_or_default());
+                    if arvore_curso::seletor_tem_pesquisa(opcoes.len()) {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut filtro)
+                                .hint_text("Pesquisar Curso…")
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.data_mut(|d| d.insert_temp(id_filtro, filtro.clone()));
+                        ui.separator();
+                    }
                     for (i, (texto, dica)) in opcoes.iter().enumerate() {
+                        if !arvore_curso::curso_casa_com_pesquisa(texto, dica, &filtro) {
+                            continue;
+                        }
                         if ui
                             .selectable_label(i == atual, texto)
                             .on_hover_text(dica)
@@ -1301,11 +1317,29 @@ estado = "aprovada"
     }
 
     #[test]
-    fn navegacao_tem_o_grupo_cursos_e_a_acao_do_ribbon_abre_a_rota() {
+    fn navegacao_tem_o_item_cursos_antes_de_exercicios_e_a_acao_do_ribbon_abre_a_rota() {
         let app = AppPianoTutor::novo();
         let grupos = app.navegacao();
-        let g = grupos.iter().find(|g| g.rotulo == "Cursos").expect("grupo");
-        assert!(g.itens.iter().any(|i| i.rota.como_texto() == ROTA_CURSOS));
+        assert!(grupos.iter().all(|g| g.rotulo != "Cursos"), "sem grupo");
+        let itens = &grupos[0].itens;
+        let pos = |rota: &str| itens.iter().position(|i| i.rota.como_texto() == rota);
+        let (cursos, exercicios) = (
+            pos(ROTA_CURSOS).expect("item Cursos"),
+            pos(ROTA_EXERCICIOS).expect("item Exercícios"),
+        );
+        assert_eq!(cursos + 1, exercicios, "Cursos logo antes de Exercícios");
+        let item = &itens[cursos];
+        assert_eq!(item.rotulo, "Cursos");
+        assert_eq!(
+            item.topo.as_deref(),
+            Some(crate::arvore_curso::ID_TOPO_SELETOR)
+        );
+        assert!(
+            item.filhos
+                .iter()
+                .all(|f| f.rota.como_texto() != ROTA_CURSOS),
+            "sem o filho Ficha: tocar em Cursos já abre a Ficha"
+        );
         let mut c = Casca::nova(AppPianoTutor::novo(), config()).expect("casca");
         let ctx = Context::default();
         quadro(&mut c, &ctx);
@@ -1377,17 +1411,24 @@ estado = "aprovada"
         assert_eq!(c.estado.estilo_menu(), EstiloMenu::Acordeao);
     }
 
+    fn cursos_do_menu(grupos: &[bancada_casca::GrupoNavegacao]) -> &bancada_casca::ItemNavegacao {
+        grupos[0]
+            .itens
+            .iter()
+            .find(|i| i.rota.como_texto() == ROTA_CURSOS)
+            .expect("item Cursos")
+    }
+
     #[test]
-    fn o_grupo_cursos_recolhivel_tem_a_ficha_e_a_arvore_do_curso_escolhido() {
+    fn o_item_cursos_tem_a_arvore_do_curso_escolhido_no_segundo_nivel() {
         let mut b = bancada(true);
         b.app.cursos.selecionar(1);
         let grupos = b.app.navegacao();
         let rotulos: Vec<&str> = grupos.iter().map(|g| g.rotulo.as_str()).collect();
-        assert_eq!(rotulos, ["Piano Tutor", "Cursos", "Tutor"]);
-        let g = &grupos[1];
-        assert!(g.recolhivel);
-        assert_eq!(g.itens[0].rota.como_texto(), ROTA_CURSOS, "a Ficha");
-        let secao = &g.itens[1];
+        assert_eq!(rotulos, ["Piano Tutor", "Tutor"]);
+        let g = cursos_do_menu(&grupos);
+        assert_eq!(g.rota.como_texto(), ROTA_CURSOS, "a Ficha");
+        let secao = &g.filhos[0];
         assert_eq!(secao.rotulo, "Seção 3: Mão direita");
         let aula = &secao.filhos[1];
         assert_eq!(aula.rotulo, "Aula 14: Cinco notas");
@@ -1399,16 +1440,18 @@ estado = "aprovada"
         assert!(aula.filhos.iter().all(|x| x.contagem.is_none()));
         // Sem "Usar conteúdo não revisado", só os aprovados contam e aparecem.
         b.app.cursos.usar_nao_revisado = false;
-        let g = &b.app.navegacao()[1];
-        assert_eq!(g.itens[1].filhos[1].contagem, Some(2));
-        assert_eq!(g.itens[1].filhos[1].filhos.len(), 2);
+        let grupos = b.app.navegacao();
+        let g = cursos_do_menu(&grupos);
+        assert_eq!(g.filhos[0].filhos[1].contagem, Some(2));
+        assert_eq!(g.filhos[0].filhos[1].filhos.len(), 2);
         assert!(bancada_casca::navegacao::validar(&b.app.navegacao()).is_empty());
         // No Curso de fábrica, Lição › Exercício.
         b.app.cursos.selecionar(0);
-        let g = &b.app.navegacao()[1];
-        assert_eq!(g.itens.len(), 1 + b.app.exercicios.licoes.len());
-        assert!(g.itens[1].rota.como_texto().starts_with("cursos:fabrica:"));
-        assert!(!g.itens[1].filhos.is_empty());
+        let grupos = b.app.navegacao();
+        let g = cursos_do_menu(&grupos);
+        assert_eq!(g.filhos.len(), b.app.exercicios.licoes.len());
+        assert!(g.filhos[0].rota.como_texto().starts_with("cursos:fabrica:"));
+        assert!(!g.filhos[0].filhos.is_empty());
     }
 
     #[test]
