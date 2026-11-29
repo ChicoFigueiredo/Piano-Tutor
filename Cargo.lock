@@ -408,12 +408,13 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 [[package]]
 name = "bancada-casca"
 version = "0.1.0"
-source = "git+https://github.com/ChicoFigueiredo/bancada?rev=8a67b095eba3851c4dfd33d2db1a44fcb2cdf16c#8a67b095eba3851c4dfd33d2db1a44fcb2cdf16c"
+source = "git+https://github.com/ChicoFigueiredo/bancada?rev=6fe53e25ad24cdd2ddbe2f5dec7d7d7c4bee57d6#6fe53e25ad24cdd2ddbe2f5dec7d7d7c4bee57d6"
 dependencies = [
  "eframe",
  "egui",
  "egui_tiles",
  "fluent-bundle",
+ "png",
  "serde",
  "serde_json",
  "unic-langid",

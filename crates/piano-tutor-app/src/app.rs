@@ -2372,6 +2372,35 @@ mod testes {
     }
 
     #[test]
+    fn nenhuma_acao_da_ribbon_fica_sem_icone() {
+        let acoes = acoes::acoes(&EstadoApp::novo());
+        let abas = acoes::abas();
+        let faltam = bancada_casca::teste::acoes_sem_icone(
+            &acoes,
+            &abas,
+            &crate::icones::familia().com_base(),
+        );
+        assert!(faltam.is_empty(), "Ações da Ribbon sem ícone: {faltam:?}");
+    }
+
+    #[test]
+    fn todos_os_temas_do_app_passam_no_contraste() {
+        let catalogo = CatalogoDeTemas::ler(TOKENS_JSON, TEMAS_JSON).expect("tokens e temas");
+        let mut todas = Vec::new();
+        for tema in catalogo.temas() {
+            let paleta = bancada_casca::tema::Paleta::de(tema).expect("paleta");
+            for f in bancada_casca::tema::verificar_contraste(&paleta) {
+                todas.push(format!("{}: {f:?}", tema.id));
+            }
+        }
+        assert!(
+            todas.is_empty(),
+            "contraste insuficiente:\n{}",
+            todas.join("\n")
+        );
+    }
+
+    #[test]
     fn a_janela_desenha_sem_erro_de_acoes_ou_abas() {
         let mut c = casca();
         let ctx = Context::default();
