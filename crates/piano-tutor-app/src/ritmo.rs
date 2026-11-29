@@ -91,7 +91,7 @@ pub struct EstadoRitmo {
     pub mensagem: Option<String>,
     /// Aviso da última troca de andamento feita **durante a execução** (F08): diz ao aluno
     /// que o pulso em curso foi acomodado, sem batida pulada nem clique duplo. Some ao
-    /// iniciar ou parar.
+    /// iniciar ou parar. A tela o **consome** (`take`) e o mostra como Notificação "Ritmo".
     pub aviso_andamento: Option<String>,
     pub pasta: Option<PathBuf>,
     pub nome_arquivo: String,

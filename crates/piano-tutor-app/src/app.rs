@@ -51,7 +51,7 @@ use crate::{tela_espelho, tela_monitor, tela_timbres};
 use bancada_casca::casca::Preferencias;
 use bancada_casca::{
     Aba, Acao, AppCasca, ConfigCasca, Elo, GrupoNavegacao, ItemNavegacao, Local, ModoRibbon,
-    Pedido, Rota, SegmentoStatus, Tom, abrir, egui, link_item, pedir,
+    Notificacao, Pedido, Rota, SegmentoStatus, Tom, abrir, egui, link_item, notificar, pedir,
 };
 use piano_tutor_core::midi::EventoMidi;
 use piano_tutor_core::teclado::{AcaoTecla, EventoTecla, OrigemEventos};
@@ -181,7 +181,7 @@ pub struct AppPianoTutor {
     banco: BancoPreferencias,
     /// Campo de nome do seletor de perfil e o último aviso dele.
     nome_perfil: String,
-    aviso_perfil: Option<String>,
+    aviso_perfil: Option<(Tom, String)>,
     /// A casca avisa o tema na abertura; só as trocas seguintes são gravadas no perfil.
     tema_sincronizado: bool,
     /// Último texto gravado de cada retrato de tela ([`crate::retratos`]).
@@ -460,13 +460,16 @@ impl AppPianoTutor {
                 {
                     t.clear();
                 }
-                self.aviso_perfil = Some(format!(
-                    "O perfil de fábrica não muda: suas preferências agora ficam em \"{}\".",
-                    crate::perfis::NOME_PESSOAL
+                self.aviso_perfil = Some((
+                    Tom::Info,
+                    format!(
+                        "O perfil de fábrica não muda: suas preferências agora ficam em \"{}\".",
+                        crate::perfis::NOME_PESSOAL
+                    ),
                 ));
             }
             Ok(_) => {}
-            Err(e) => self.aviso_perfil = Some(e),
+            Err(e) => self.aviso_perfil = Some((Tom::Perigo, e)),
         }
     }
 
@@ -534,8 +537,9 @@ impl AppPianoTutor {
                     "Perfil de preferências (som, dedilhado, tema e as opções de cada tela, mais a última \
                      tela aberta), guardado no computador. \"De fábrica\" devolve tudo ao padrão.",
                 );
-            if !compacto && let Some(a) = &self.aviso_perfil {
-                ui.label(egui::RichText::new(a).small().weak());
+            // Resultado de ação (criar, renomear, trocar, apagar): sai como Notificação, uma vez.
+            if !compacto && let Some((tom, a)) = self.aviso_perfil.take() {
+                notificar(ui.ctx(), Notificacao::nova("Perfil", tom, a));
             }
         });
         let nome = self.nome_perfil.clone();
@@ -563,7 +567,7 @@ impl AppPianoTutor {
     /// tema do perfil, se houver, para a casca trocar.
     pub fn trocar_perfil(&mut self, id: i64) -> Vec<Pedido> {
         if let Err(e) = self.banco.ativar(id) {
-            self.aviso_perfil = Some(e);
+            self.aviso_perfil = Some((Tom::Perigo, e));
             return Vec::new();
         }
         self.aviso_perfil = None;
@@ -606,10 +610,13 @@ impl AppPianoTutor {
             .and_then(|p| self.banco.ativar(p.id));
         match resultado {
             Ok(p) => {
-                self.aviso_perfil = Some(format!("Perfil \"{}\" criado e em uso.", p.nome));
+                self.aviso_perfil = Some((
+                    Tom::Sucesso,
+                    format!("Perfil \"{}\" criado e em uso.", p.nome),
+                ));
                 self.nome_perfil.clear();
             }
-            Err(e) => self.aviso_perfil = Some(e),
+            Err(e) => self.aviso_perfil = Some((Tom::Perigo, e)),
         }
     }
 
@@ -623,7 +630,7 @@ impl AppPianoTutor {
                 self.aviso_perfil = None;
                 self.nome_perfil.clear();
             }
-            Err(e) => self.aviso_perfil = Some(e),
+            Err(e) => self.aviso_perfil = Some((Tom::Perigo, e)),
         }
     }
 
@@ -636,7 +643,7 @@ impl AppPianoTutor {
                 Err(_) => Vec::new(),
             },
             Err(e) => {
-                self.aviso_perfil = Some(e);
+                self.aviso_perfil = Some((Tom::Perigo, e));
                 Vec::new()
             }
         }
@@ -1399,6 +1406,11 @@ impl AppCasca for AppPianoTutor {
         }
         // Notas da simulação tocam já neste quadro (sem esperar o próximo).
         self.encaminhar_simulacao();
+        // Resultados de ação da Partitura (a da tela, a da Revisão e a dos Cursos) saem como
+        // Notificações no quadro em que aconteceram, seja qual for a rota aberta.
+        self.partitura.emitir_notificacoes(ui.ctx());
+        self.revisao.emitir_notificacoes(ui.ctx());
+        self.cursos.partitura.emitir_notificacoes(ui.ctx());
         if self.abertura.visivel() {
             let (status, carregando) = self.texto_da_abertura();
             abertura::desenhar(ui.ctx(), &mut self.abertura, &status, carregando);

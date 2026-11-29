@@ -7,6 +7,7 @@ use bancada_casca::egui::{
     self, Button, Color32, ComboBox, Key, RichText, ScrollArea, Sense, Slider, Stroke, TextEdit,
     Ui, vec2,
 };
+use bancada_casca::{Notificacao, Tom, notificar};
 use piano_tutor_core::ritmo::{
     BPM_MAX, BPM_MIN, CorFeedback, Formula, INSTRUMENTOS, Subdivisao, TOLERANCIA_MAX_MS,
     TOLERANCIA_MIN_MS, VEL_ACENTO,
@@ -125,8 +126,9 @@ fn desenhar_transporte(ui: &mut Ui, r: &mut EstadoRitmo, som: &mut ServicoSom) {
             r.tap(som.agora_ns());
         }
     });
-    if let Some(aviso) = &r.aviso_andamento {
-        ui.label(RichText::new(aviso).color(AMBAR));
+    // Resultado da troca de andamento: sai uma vez como Notificação (a tela não o guarda).
+    if let Some(aviso) = r.aviso_andamento.take() {
+        notificar(ui.ctx(), Notificacao::nova("Ritmo", Tom::Info, aviso));
     }
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut r.config.metronomo, "Metrônomo");

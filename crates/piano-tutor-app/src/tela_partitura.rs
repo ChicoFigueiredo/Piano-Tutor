@@ -45,10 +45,10 @@ use crate::versoes::{
     Versoes, agora_utc, hash_curto, hash_do_conteudo,
 };
 use crate::versoes_diff::{DiffDeVersoes, diff_entre_versoes};
-use bancada_casca::Atalho;
 use bancada_casca::egui::{
     self, Button, ComboBox, Event, Key, Modifiers, RichText, Slider, TextEdit, Ui,
 };
+use bancada_casca::{Atalho, Notificacao, Tom, notificar};
 use piano_tutor_core::NotaMidi;
 use piano_tutor_core::comparador::EventoEsperado;
 use piano_tutor_core::documento::{
@@ -283,6 +283,8 @@ pub struct EstadoPartitura {
     /// Documento carregado (texto XML, modelo e dados musicais), fora da interface.
     documento: Option<DocumentoPartitura>,
     pub erro: Option<String>,
+    /// Aviso de ESTADO da tela (som ainda não pronto durante a reprodução). O resultado de uma
+    /// ação (recusa de ids, "Ouvindo o compasso", exportação) sai como Notificação.
     pub aviso: Option<String>,
     pub zoom: f32,
     pub bpm: f32,
@@ -344,8 +346,13 @@ pub struct EstadoPartitura {
     campo_nota_versao: String,
     /// Motivo da decisão (aprovar, rejeitar, reabrir); obrigatório, até `MAX_MOTIVO`.
     campo_motivo_decisao: String,
-    /// Resultado da última ação com Versões.
+    /// Mensagem de ESTADO das Versões, que vale enquanto a situação dura ("Lendo a Versão…",
+    /// "Praticando…", rascunho que continua guardado). O resultado de uma ação (salvou, recusou,
+    /// falhou) sai como Notificação (`notificacoes`).
     aviso_versoes: Option<String>,
+    /// Resultados de ação à espera de virar Notificação "Partitura" (a tela os entrega à casca por
+    /// [`EstadoPartitura::emitir_notificacoes`]; sem `egui::Context` aqui, o estado só enfileira).
+    notificacoes: Vec<(Tom, String)>,
     /// Alerta de que um original (MusicXML ou PDF) não confere com o hash registrado.
     alerta_originais: Option<String>,
     /// Versão antiga aberta em modo leitura; guarda o documento em edição para voltar a ele.
@@ -370,8 +377,6 @@ pub struct EstadoPartitura {
     pratica_versao: Option<PraticaDaVersao>,
     /// Versão não aprovada esperando a confirmação explícita de prática como Hipótese.
     pedido_hipotese: Option<String>,
-    /// Aviso na tela: recusa ou sessão de prática de Versão invalidada.
-    aviso_pratica_versao: Option<String>,
     /// Quando a sessão de prática da Versão foi conferida pela última vez (ns do relógio do som).
     /// A conferência lê o arquivo e calcula SHA-256: no máximo uma vez por segundo, nunca a cada
     /// quadro, para não pesar no caminho MIDI→tela.
@@ -503,6 +508,7 @@ impl EstadoPartitura {
             campo_nota_versao: String::new(),
             campo_motivo_decisao: String::new(),
             aviso_versoes: None,
+            notificacoes: Vec::new(),
             alerta_originais: None,
             leitura: None,
             autosave: None,
@@ -514,7 +520,6 @@ impl EstadoPartitura {
             recuperado: false,
             pratica_versao: None,
             pedido_hipotese: None,
-            aviso_pratica_versao: None,
             ultima_conferencia_ns: None,
         };
         e.escolher(0);
@@ -1370,7 +1375,8 @@ impl EstadoPartitura {
                 self.carregar_documento(d, f.caminho.clone());
                 self.selecionada = i;
                 self.erro = None;
-                self.aviso = recusa;
+                self.aviso = None;
+                self.avisar_recusa(recusa);
             }
             Err(e) => self.erro = Some(format!("{}: {e}", f.nome)),
         }
@@ -1385,7 +1391,8 @@ impl EstadoPartitura {
                 let recusa = recusa_dos_ids(&d);
                 self.carregar_documento(d, Some(c.to_path_buf()));
                 self.erro = None;
-                self.aviso = recusa;
+                self.aviso = None;
+                self.avisar_recusa(recusa);
                 self.vincular_a_oficina(c);
             }
             Err(e) => self.erro = Some(e),
@@ -1435,11 +1442,11 @@ impl EstadoPartitura {
             Ok(mut a) => {
                 match a.pendente() {
                     Ok(r) => self.rascunho_pendente = r,
-                    Err(e) => self.aviso_versoes = Some(format!("Recuperação indisponível: {e}")),
+                    Err(e) => self.avisar(Tom::Aviso, format!("Recuperação indisponível: {e}")),
                 }
                 self.autosave = Some(a);
             }
-            Err(e) => self.aviso_versoes = Some(format!("Autosave desligado: {e}")),
+            Err(e) => self.avisar(Tom::Aviso, format!("Autosave desligado: {e}")),
         }
     }
 
@@ -1493,7 +1500,7 @@ impl EstadoPartitura {
                 if estava_em_leitura {
                     aviso.push_str(" A leitura da Versão foi encerrada.");
                 }
-                self.aviso_versoes = Some(aviso);
+                self.avisar(Tom::Sucesso, aviso);
             }
             Err(e) => {
                 // Estado consistente: o rascunho continua pendente (banner, edição bloqueada e
@@ -1514,7 +1521,10 @@ impl EstadoPartitura {
         if let Some(a) = self.autosave.as_mut()
             && let Err(e) = a.descartar()
         {
-            self.aviso_versoes = Some(format!("Não foi possível descartar o rascunho: {e}"));
+            self.avisar(
+                Tom::Perigo,
+                format!("Não foi possível descartar o rascunho: {e}"),
+            );
             return;
         }
         self.rascunho_pendente = None;
@@ -1547,7 +1557,7 @@ impl EstadoPartitura {
                     self.gravacao_do_rascunho = None;
                 }
                 Ok(Err(e)) => {
-                    self.aviso_versoes = Some(format!("Autosave falhou: {e}"));
+                    self.avisar(Tom::Perigo, format!("Autosave falhou: {e}"));
                     self.gravacao_do_rascunho = None;
                 }
                 Err(TryRecvError::Empty) => return,
@@ -1665,17 +1675,20 @@ impl EstadoPartitura {
         };
         let r = match r {
             Ok(d) => {
-                self.aviso_versoes = Some(format!(
-                    "Versão {}: {}.",
-                    hash_curto(&d.hash),
-                    crate::revisao::rotulo_do_estado(d.para)
-                ));
+                self.avisar(
+                    Tom::Sucesso,
+                    format!(
+                        "Versão {}: {}.",
+                        hash_curto(&d.hash),
+                        crate::revisao::rotulo_do_estado(d.para)
+                    ),
+                );
                 self.campo_motivo_decisao.clear();
                 Ok(())
             }
             Err(e) => {
                 let m = format!("Recusado: {e}");
-                self.aviso_versoes = Some(m.clone());
+                self.avisar(Tom::Aviso, m.clone());
                 Err(m)
             }
         };
@@ -1873,7 +1886,10 @@ impl EstadoPartitura {
             Ok(l) => self.lista_de_versoes = l,
             Err(e) => {
                 self.lista_de_versoes.clear();
-                self.aviso_versoes = Some(format!("Não foi possível listar as Versões: {e}"));
+                self.avisar(
+                    Tom::Perigo,
+                    format!("Não foi possível listar as Versões: {e}"),
+                );
             }
         }
     }
@@ -1938,7 +1954,10 @@ impl EstadoPartitura {
         let r = match r {
             Ok(r) => r,
             Err(e) => {
-                self.aviso_versoes = Some(format!("Não foi possível salvar a Versão: {e}"));
+                self.avisar(
+                    Tom::Perigo,
+                    format!("Não foi possível salvar a Versão: {e}"),
+                );
                 self.conferir_originais();
                 return Err(e);
             }
@@ -1950,24 +1969,33 @@ impl EstadoPartitura {
                 d.definir_base_de_ids(v.hash.clone());
             }
         }
-        self.aviso_versoes = Some(match &r {
+        let (tom, texto) = match &r {
             ResultadoDoSalvar::Criada(v) => {
                 self.campo_nota_versao.clear();
-                format!("Versão salva ({}).", hash_curto(&v.hash))
+                (
+                    Tom::Sucesso,
+                    format!("Versão salva ({}).", hash_curto(&v.hash)),
+                )
             }
-            ResultadoDoSalvar::SemMudancas { .. } => {
-                "Sem mudanças desde a última Versão: nada foi criado.".into()
-            }
-            ResultadoDoSalvar::JaExiste { .. } => {
-                "Esse conteúdo já é o de uma Versão: nada foi criado.".into()
-            }
-        });
+            ResultadoDoSalvar::SemMudancas { .. } => (
+                Tom::Info,
+                "Sem mudanças desde a última Versão: nada foi criado.".to_owned(),
+            ),
+            ResultadoDoSalvar::JaExiste { .. } => (
+                Tom::Info,
+                "Esse conteúdo já é o de uma Versão: nada foi criado.".to_owned(),
+            ),
+        };
+        self.avisar(tom, texto);
         // O trabalho virou Versão: o rascunho desta sessão não faz mais sentido. (Um rascunho de
         // outra sessão, ainda pendente de decisão, bloqueia o salvar lá em cima: nunca chega aqui.)
         if let Some(a) = self.autosave.as_mut()
             && let Err(e) = a.ao_salvar_versao()
         {
-            self.aviso_versoes = Some(format!("Versão salva, mas o rascunho ficou: {e}"));
+            self.avisar(
+                Tom::Aviso,
+                format!("Versão salva, mas o rascunho ficou: {e}"),
+            );
         }
         self.recuperado = false;
         self.rascunho_escrito = false;
@@ -1989,14 +2017,35 @@ impl EstadoPartitura {
         self.pedido_hipotese.as_deref()
     }
 
-    /// Aviso de recusa ou de sessão invalidada da prática de Versão.
-    pub fn aviso_da_pratica_da_versao(&self) -> Option<&str> {
-        self.aviso_pratica_versao.as_deref()
+    /// Enfileira um resultado de ação para virar Notificação "Partitura".
+    fn avisar(&mut self, tom: Tom, texto: impl Into<String>) {
+        self.notificacoes.push((tom, texto.into()));
     }
 
-    /// Fecha o aviso da prática de Versão.
-    pub fn dispensar_aviso_da_pratica_da_versao(&mut self) {
-        self.aviso_pratica_versao = None;
+    /// A recusa dos ids (se houver) vira aviso; sem recusa, nada a dizer.
+    fn avisar_recusa(&mut self, recusa: Option<String>) {
+        if let Some(m) = recusa {
+            self.avisar(Tom::Aviso, m);
+        }
+    }
+
+    /// Resultados de ação ainda não entregues à casca (para os testes e para quem não desenha).
+    pub fn notificacoes_pendentes(&self) -> &[(Tom, String)] {
+        &self.notificacoes
+    }
+
+    /// A última mensagem enfileirada (só nos testes).
+    #[cfg(test)]
+    pub(crate) fn ultima_notificacao(&self) -> Option<&str> {
+        self.notificacoes.last().map(|(_, t)| t.as_str())
+    }
+
+    /// Entrega à casca os resultados de ação acumulados (`Notificacao::nova("Partitura", ..)`).
+    /// O app a chama a cada quadro, em qualquer rota, para a mensagem sair no quadro da ação.
+    pub fn emitir_notificacoes(&mut self, ctx: &egui::Context) {
+        for (tom, texto) in std::mem::take(&mut self.notificacoes) {
+            notificar(ctx, Notificacao::nova("Partitura", tom, texto));
+        }
     }
 
     /// Cancela o pedido de prática como Hipótese.
@@ -2012,9 +2061,8 @@ impl EstadoPartitura {
             Ok(()) => {}
             Err(ErroDaPratica::NaoAprovada(_)) => {
                 self.pedido_hipotese = Some(hash.to_owned());
-                self.aviso_pratica_versao = None;
             }
-            Err(e) => self.aviso_pratica_versao = Some(format!("Não foi possível praticar: {e}")),
+            Err(e) => self.avisar(Tom::Perigo, format!("Não foi possível praticar: {e}")),
         }
     }
 
@@ -2024,7 +2072,7 @@ impl EstadoPartitura {
             return;
         };
         if let Err(e) = self.praticar_versao(&h, true, som) {
-            self.aviso_pratica_versao = Some(format!("Não foi possível praticar: {e}"));
+            self.avisar(Tom::Perigo, format!("Não foi possível praticar: {e}"));
         }
     }
 
@@ -2062,7 +2110,6 @@ impl EstadoPartitura {
                 som.panico();
                 let r = pv.iniciar(&versoes, self, som.agora_ns());
                 self.versoes = Some(versoes);
-                self.aviso_pratica_versao = None;
                 self.aviso_versoes = Some(format!("Praticando: {}.", pv.rotulo()));
                 self.pratica_versao = Some(pv);
                 r
@@ -2144,7 +2191,7 @@ impl EstadoPartitura {
         };
         match r {
             Ok(()) => self.pratica_versao = Some(pv),
-            Err(e) => self.aviso_pratica_versao = Some(format!("Prática encerrada: {e}")),
+            Err(e) => self.avisar(Tom::Aviso, format!("Prática encerrada: {e}")),
         }
     }
 
@@ -2152,12 +2199,18 @@ impl EstadoPartitura {
     /// serviço de som existente. A recusa vira aviso. Som real: NÃO VERIFICADO.
     pub fn ouvir_compasso_em_foco(&mut self, som: &mut ServicoSom) {
         let Some(c) = self.compasso_em_foco else {
-            self.aviso = Some("Escolha um compasso (clique nele ou selecione uma nota).".into());
+            self.avisar(
+                Tom::Info,
+                "Escolha um compasso (clique nele ou selecione uma nota).",
+            );
             return;
         };
         match ouvir_compasso(self, som, c) {
-            Ok(n) => self.aviso = Some(format!("Ouvindo o compasso {} ({n} notas).", c + 1)),
-            Err(m) => self.aviso = Some(m),
+            Ok(n) => self.avisar(
+                Tom::Info,
+                format!("Ouvindo o compasso {} ({n} notas).", c + 1),
+            ),
+            Err(m) => self.avisar(Tom::Aviso, m),
         }
     }
 
@@ -2183,7 +2236,7 @@ impl EstadoPartitura {
         let aberta = match v.abrir(hash) {
             Ok(a) => a,
             Err(e) => {
-                self.aviso_versoes = Some(format!("Não foi possível abrir a Versão: {e}"));
+                self.avisar(Tom::Perigo, format!("Não foi possível abrir a Versão: {e}"));
                 self.conferir_originais();
                 return;
             }
@@ -2209,7 +2262,7 @@ impl EstadoPartitura {
                 });
             }
             Err(e) => {
-                self.aviso_versoes = Some(format!("A Versão não pôde ser lida: {e}"));
+                self.avisar(Tom::Perigo, format!("A Versão não pôde ser lida: {e}"));
             }
         }
         self.conferir_originais();
@@ -3560,10 +3613,13 @@ fn desenhar_exportacao(ui: &mut Ui, e: &mut EstadoPartitura) {
             let destino = e.campo_exportar.clone();
             match e.exportar(&destino) {
                 Ok(c) => {
-                    e.aviso = Some(format!(
-                        "Exportado e conferido: {} (com o arquivo de identidades das notas ao lado)",
-                        c.display()
-                    ));
+                    e.avisar(
+                        Tom::Sucesso,
+                        format!(
+                            "Exportado e conferido: {} (com o arquivo de identidades das notas ao lado)",
+                            c.display()
+                        ),
+                    );
                     e.erro = None;
                 }
                 Err(m) => e.erro = Some(m),
@@ -3573,7 +3629,7 @@ fn desenhar_exportacao(ui: &mut Ui, e: &mut EstadoPartitura) {
 }
 
 /// Salvar como Versão, nota de motivo, lista de Versões e abertura em modo leitura (ticket 21).
-/// Selo da Versão em prática (nunca chama a Hipótese de Gabarito) e o aviso de sessão invalidada.
+/// Selo da Versão em prática (nunca chama a Hipótese de Gabarito). O aviso de sessão invalidada sai como Notificação.
 fn desenhar_selo_da_pratica_da_versao(ui: &mut Ui, e: &mut EstadoPartitura) {
     if let Some(pv) = e.pratica_da_versao() {
         let t = if pv.gabarito_oficial() {
@@ -3593,18 +3649,6 @@ fn desenhar_selo_da_pratica_da_versao(ui: &mut Ui, e: &mut EstadoPartitura) {
             .color(egui::Color32::from_rgb(232, 112, 106))
         };
         ui.label(t);
-    }
-    if let Some(a) = e.aviso_da_pratica_da_versao().map(str::to_owned) {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new(a)
-                    .strong()
-                    .color(egui::Color32::from_rgb(232, 112, 106)),
-            );
-            if ui.small_button("Ok").clicked() {
-                e.dispensar_aviso_da_pratica_da_versao();
-            }
-        });
     }
 }
 
@@ -5825,7 +5869,11 @@ mod testes {
             editado,
             "igual ao último autosave"
         );
-        assert!(novo.aviso_de_versoes().expect("aviso").contains("desfazer"));
+        assert!(
+            novo.ultima_notificacao()
+                .expect("aviso")
+                .contains("desfazer")
+        );
         assert!(
             arquivo_do_rascunho(&xml).is_file(),
             "fica até salvar Versão"
@@ -6261,13 +6309,17 @@ mod testes {
             novo.documento.as_ref().expect("doc").situacao_dos_ids(),
             SituacaoDosIds::Recusado(_)
         ));
-        assert!(novo.aviso.as_deref().expect("aviso").contains("ignorado"));
+        assert!(
+            novo.ultima_notificacao()
+                .expect("aviso")
+                .contains("ignorado")
+        );
         // Arquivo estragado: o mesmo.
         std::fs::write(&lateral, "lixo").expect("estraga");
         let mut novo = EstadoPartitura::novo(None);
         novo.abrir_caminho(&destino.to_string_lossy());
         assert!(novo.erro.is_none() && novo.documento.is_some());
-        assert!(novo.aviso.is_some());
+        assert!(novo.ultima_notificacao().is_some());
         // Sem arquivo: nem aviso.
         std::fs::remove_file(&lateral).expect("apaga");
         let mut novo = EstadoPartitura::novo(None);
@@ -6379,7 +6431,7 @@ mod testes {
         novo.recuperar_rascunho();
         assert!(novo.documento.is_some());
         assert!(
-            novo.aviso_de_versoes()
+            novo.ultima_notificacao()
                 .expect("aviso")
                 .contains("identidades das notas")
         );
@@ -6398,7 +6450,11 @@ mod testes {
         // Sem motivo: recusa com mensagem e nada muda.
         let r = e.decidir_versao(&v1, AcaoDeRevisao::Aprovar, false);
         assert!(r.is_err());
-        assert!(e.aviso_de_versoes().expect("aviso").starts_with("Recusado"));
+        assert!(
+            e.ultima_notificacao()
+                .expect("aviso")
+                .starts_with("Recusado")
+        );
         assert_eq!(
             e.lista_de_versoes()[1].estado,
             Some(crate::revisao::Estado::EmRevisao)
@@ -6580,7 +6636,12 @@ mod testes {
         assert!(pv.rotulo().starts_with("Gabarito"), "{}", pv.rotulo());
         assert!(e.praticando());
         assert!(e.pedido_de_hipotese().is_none());
-        assert!(e.aviso_da_pratica_da_versao().is_none());
+        assert!(
+            !e.notificacoes_pendentes()
+                .iter()
+                .any(|(tom, _)| *tom == Tom::Perigo),
+            "praticar a Versão aprovada não recusa nada"
+        );
         // A lista de Versões e o vínculo com a Oficina seguem de pé.
         assert!(e.tem_versoes());
         assert_eq!(e.lista_de_versoes().len(), 2);
@@ -6641,7 +6702,7 @@ mod testes {
         );
         assert!(!e.praticando());
         assert_eq!(e.nome(), nome);
-        let a = e.aviso_da_pratica_da_versao().expect("aviso");
+        let a = e.ultima_notificacao().expect("aviso");
         assert!(a.contains("rejeitada"), "{a}");
         quadro(&ctx, &mut e, &mut som);
     }
@@ -6661,10 +6722,11 @@ mod testes {
         assert!(e.pratica_da_versao().is_none());
         assert!(!e.praticando(), "a prática anterior foi limpa");
         assert!(e.resumo_pratica().is_none());
-        let a = e.aviso_da_pratica_da_versao().expect("aviso");
+        let a = e.ultima_notificacao().expect("aviso");
         assert!(a.contains("Prática encerrada"), "{a}");
-        e.dispensar_aviso_da_pratica_da_versao();
-        assert!(e.aviso_da_pratica_da_versao().is_none());
+        // Entregue à casca, a fila esvazia (e a mensagem não fica na tela).
+        e.emitir_notificacoes(&ctx);
+        assert!(e.notificacoes_pendentes().is_empty());
     }
 
     #[test]
@@ -6677,7 +6739,7 @@ mod testes {
         let _ = e.mudar_altura(UnidadeDeAltura::Semitom, SentidoDaAltura::Acima);
         quadro(&ctx, &mut e, &mut som);
         assert!(e.pratica_da_versao().is_none());
-        assert!(e.aviso_da_pratica_da_versao().is_some());
+        assert!(e.ultima_notificacao().is_some());
     }
 
     #[test]
@@ -6688,7 +6750,7 @@ mod testes {
         solto.pedir_pratica_da_versao(&"a".repeat(64), &mut som);
         assert!(solto.pratica_da_versao().is_none());
         assert_eq!(solto.nome(), nome);
-        assert!(solto.aviso_da_pratica_da_versao().is_some());
+        assert!(solto.ultima_notificacao().is_some());
     }
 
     #[test]
@@ -6703,11 +6765,11 @@ mod testes {
             "sem compasso em foco o botão fica desativado com dica"
         );
         e.ouvir_compasso_em_foco(&mut som);
-        assert!(e.aviso.as_deref().expect("aviso").contains("Escolha"));
+        assert!(e.ultima_notificacao().expect("aviso").contains("Escolha"));
         e.compasso_em_foco = Some(0);
         assert!(e.motivo_sem_ouvir_compasso().is_none());
         e.ouvir_compasso_em_foco(&mut som);
-        let a = e.aviso.clone().expect("aviso");
+        let a = e.ultima_notificacao().expect("aviso").to_owned();
         assert!(a.starts_with("Ouvindo o compasso 1"), "{a}");
         quadro(&ctx, &mut e, &mut som);
         // Durante a prática o botão se desativa.
@@ -6738,6 +6800,6 @@ mod testes {
         // Passado o intervalo, confere e encerra a sessão.
         e.sincronizar_pratica_da_versao_periodica(1_000 + INTERVALO_CONFERENCIA_NS);
         assert!(e.pratica_da_versao().is_none());
-        assert!(e.aviso_da_pratica_da_versao().is_some());
+        assert!(e.ultima_notificacao().is_some());
     }
 }

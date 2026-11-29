@@ -521,6 +521,11 @@ impl EstadoRevisao {
         self.partitura.definir_bpm(bpm);
     }
 
+    /// Entrega à casca os resultados de ação da Partitura embutida (Notificações "Partitura").
+    pub fn emitir_notificacoes(&mut self, ctx: &bancada_casca::egui::Context) {
+        self.partitura.emitir_notificacoes(ctx);
+    }
+
     /// Para a partitura e a voz (ao sair da tela).
     pub fn ao_sair(&mut self, som: &mut ServicoSom) {
         self.partitura.parar(som);
