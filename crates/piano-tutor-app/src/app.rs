@@ -1221,6 +1221,17 @@ pub fn config() -> ConfigCasca {
     config
 }
 
+/// As rotas cuja trilha leva os controles da Aula: Aula e Exercício de um Curso de tutor e a
+/// tela guiada do Curso de fábrica.
+fn rota_tem_controles_da_aula(texto: &str) -> bool {
+    texto == ROTA_EXERCICIOS
+        || texto.starts_with(&format!("{ROTA_EXERCICIOS}:"))
+        || matches!(
+            DestinoCurso::de_rota(texto),
+            Some(DestinoCurso::Aula { .. } | DestinoCurso::Exercicio { .. })
+        )
+}
+
 impl AppCasca for AppPianoTutor {
     fn acoes(&self) -> Vec<Acao> {
         acoes::acoes(&self.estado)
@@ -1302,6 +1313,21 @@ impl AppCasca for AppPianoTutor {
         }
     }
 
+    /// O topo do grupo Cursos: o seletor de Curso, acima da Árvore do Curso.
+    fn desenhar_topo_do_grupo(&mut self, ui: &mut egui::Ui, id: &str) {
+        if id == crate::arvore_curso::ID_TOPO_SELETOR {
+            self.desenhar_seletor_de_curso(ui);
+        }
+    }
+
+    /// À direita da trilha: os controles da Aula aberta ("Professor fala"), só nas rotas de
+    /// Aula e Exercício.
+    fn desenhar_controles_da_trilha(&mut self, ui: &mut egui::Ui, rota: &Rota, _local: Local) {
+        if rota_tem_controles_da_aula(rota.como_texto()) {
+            self.desenhar_controles_da_aula(ui);
+        }
+    }
+
     fn desenhar_pagina(&mut self, ui: &mut egui::Ui, rota: &Rota, _local: Local) {
         self.processar_quadro(ui.ctx());
         let texto = rota.como_texto();
@@ -1347,14 +1373,6 @@ impl AppCasca for AppPianoTutor {
             ROTA_GRAVACAO => tela_gravacao::desenhar_tela(ui, &mut self.gravacao, &mut self.som),
             ROTA_CURSOS => {
                 let destino = DestinoCurso::de_rota(texto).unwrap_or(DestinoCurso::Ficha);
-                match &destino {
-                    // TODO(bancada-topo): mover para AppCasca::desenhar_topo_do_grupo
-                    DestinoCurso::Ficha => self.desenhar_seletor_de_curso(ui),
-                    DestinoCurso::Aula { .. } | DestinoCurso::Exercicio { .. } => {
-                        self.desenhar_primeira_linha_da_aula(ui);
-                    }
-                    DestinoCurso::Secao { .. } => {}
-                }
                 let acoes = tela_cursos::desenhar_tela(
                     ui,
                     &mut self.cursos,
@@ -1370,7 +1388,6 @@ impl AppCasca for AppPianoTutor {
                 self.executar_acoes_cursos(ui.ctx(), acoes);
             }
             ROTA_EXERCICIOS => {
-                self.desenhar_primeira_linha_da_aula(ui);
                 let acoes = tela_exercicios::desenhar_tela(
                     ui,
                     &mut self.exercicios,
@@ -2508,5 +2525,25 @@ mod testes {
             textos.iter().any(|t| t.starts_with("Áudio: ")),
             "{textos:?}"
         );
+    }
+    #[test]
+    fn controles_da_trilha_so_nas_rotas_de_aula_e_exercicio() {
+        assert!(!super::rota_tem_controles_da_aula(ROTA_INICIO));
+        assert!(
+            !super::rota_tem_controles_da_aula(ROTA_CURSOS),
+            "Ficha do Curso"
+        );
+        assert!(
+            !super::rota_tem_controles_da_aula("cursos:luciano:secao-3"),
+            "Seção"
+        );
+        assert!(super::rota_tem_controles_da_aula(
+            "cursos:luciano:secao-3:aula-3"
+        ));
+        assert!(super::rota_tem_controles_da_aula(
+            "cursos:luciano:secao-3:aula-3:ode"
+        ));
+        assert!(super::rota_tem_controles_da_aula("cursos:fabrica:licao-1"));
+        assert!(super::rota_tem_controles_da_aula(ROTA_EXERCICIOS));
     }
 }

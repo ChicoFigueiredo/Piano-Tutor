@@ -557,8 +557,7 @@ impl AppPianoTutor {
     /// Os controles da Aula aberta: a caixa "Professor fala" (por Aula, ou por Lição no Curso
     /// de fábrica). Sem Aula aberta não desenha nada.
     ///
-    /// Provisório: fica na primeira linha da página da Aula, alinhada à direita.
-    // TODO(bancada-trilha): mover para AppCasca::desenhar_controles_da_trilha
+    /// A casca a desenha à direita da trilha (`AppCasca::desenhar_controles_da_trilha`).
     pub fn desenhar_controles_da_aula(&mut self, ui: &mut egui::Ui) {
         if self.aula_aberta().is_none() {
             return;
@@ -579,26 +578,13 @@ impl AppPianoTutor {
         }
     }
 
-    /// A primeira linha da página da Aula, alinhada à direita.
-    pub(super) fn desenhar_primeira_linha_da_aula(&mut self, ui: &mut egui::Ui) {
-        if self.aula_aberta().is_none() {
-            return;
-        }
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // TODO(bancada-trilha): mover para AppCasca::desenhar_controles_da_trilha
-                self.desenhar_controles_da_aula(ui);
-            });
-        });
-    }
-
     // --- seletor de Curso -------------------------------------------------------------------
 
     /// A caixa de escolha do Curso (fábrica e tutores, com o selo de confiança): troca o Curso
     /// ativo e o grava no perfil.
     ///
-    /// Provisório: fica no topo da página da Ficha do Curso.
-    // TODO(bancada-topo): mover para AppCasca::desenhar_topo_do_grupo
+    /// A casca o desenha no topo do grupo Cursos (`AppCasca::desenhar_topo_do_grupo`), também
+    /// dentro das Seções nos Submenus.
     pub fn desenhar_seletor_de_curso(&mut self, ui: &mut egui::Ui) {
         let atual = self.cursos.indice_selecionado();
         let opcoes: Vec<(String, String)> = self

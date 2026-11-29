@@ -36,6 +36,8 @@ pub const ROTA_FICHA: &str = "cursos";
 
 /// Id estável do grupo "Cursos" (a casca lembra se ficou aberto ou recolhido).
 pub const ID_GRUPO: &str = "cursos";
+/// Id do topo do grupo Cursos (o seletor de Curso), desenhado pela casca acima da árvore.
+pub const ID_TOPO_SELETOR: &str = "cursos.seletor";
 
 /// O selo discreto dos Exercícios não revisados: símbolo e texto, nunca só cor.
 pub const SELO_NAO_REVISADO: &str = "[!] não revisado";
@@ -442,6 +444,7 @@ pub fn grupo_cursos(
     }
     GrupoNavegacao::novo("Cursos", itens)
         .id(ID_GRUPO)
+        .com_topo(ID_TOPO_SELETOR)
         .recolhivel()
 }
 
@@ -875,6 +878,7 @@ mod testes {
         assert_eq!(g.rotulo, "Cursos");
         assert!(g.recolhivel);
         assert_eq!(g.chave(), ID_GRUPO);
+        assert_eq!(g.topo.as_deref(), Some(ID_TOPO_SELETOR));
         assert_eq!(g.itens[0].rota.como_texto(), ROTA_FICHA);
         let secao = &g.itens[1];
         assert_eq!(secao.rota.como_texto(), format!("cursos:{ID_CURSO}:s03"));
