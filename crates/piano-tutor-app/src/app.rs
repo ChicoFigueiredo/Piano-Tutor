@@ -188,8 +188,6 @@ pub struct AppPianoTutor {
     /// Campo de nome do seletor de perfil e o último aviso dele.
     nome_perfil: String,
     aviso_perfil: Option<(Tom, String)>,
-    /// A casca avisa o tema na abertura; só as trocas seguintes são gravadas no perfil.
-    tema_sincronizado: bool,
     /// Último texto gravado de cada retrato de tela ([`crate::retratos`]).
     retratos_gravados: Vec<(&'static str, String)>,
     /// Configuração do teclado (divisão, camada, efeitos, timbre das demonstrações) como o app a
@@ -314,7 +312,6 @@ impl AppPianoTutor {
             banco,
             nome_perfil: String::new(),
             aviso_perfil: None,
-            tema_sincronizado: false,
             retratos_gravados: Vec::new(),
             config_som_vista: None,
             rota_atual: String::new(),
@@ -1169,6 +1166,11 @@ fn preferencias_da_janela(banco: &BancoPreferencias) -> Option<Preferencias> {
 /// Preferências da janela do perfil ativo, para o executável aplicar antes de abrir a janela.
 pub fn preferencias_da_janela_salvas() -> Option<Preferencias> {
     let pasta = pasta_de_sessoes_do_ambiente()?.parent()?.to_path_buf();
+    preferencias_da_janela_em(&pasta)
+}
+
+/// As da pasta de dados `pasta` (o banco de perfis dela).
+fn preferencias_da_janela_em(pasta: &Path) -> Option<Preferencias> {
     let banco = BancoPreferencias::abrir(&pasta.join(ARQUIVO_BANCO)).ok()?;
     preferencias_da_janela(&banco)
 }
@@ -1634,24 +1636,23 @@ impl AppCasca for AppPianoTutor {
             &preferencias.tema,
             preferencias.modo_ribbon == ModoRibbon::Recolhido,
         );
-        if self.tema_sincronizado {
-            let atual = self.banco.ler(secoes::TEMA).ok().flatten();
-            let fabrica = self.banco.ativo().is_ok_and(|p| p.de_fabrica);
-            // No de fábrica, o tema padrão não é mudança.
-            let padrao = fabrica && atual.is_none() && preferencias.tema == TEMAS[0].id;
-            if !padrao && atual.as_deref() != Some(preferencias.tema.as_str()) {
-                let tema = preferencias.tema.clone();
-                self.gravar_secao(secoes::TEMA, &tema);
-            }
-            // Ribbon recolhido, densidade, escala, painéis e tela cheia, na hora.
-            if let Ok(json) = serde_json::to_string(preferencias) {
-                let antes = self.banco.ler(secoes::CASCA).ok().flatten();
-                if antes.as_deref() != Some(json.as_str()) {
-                    self.gravar_secao(secoes::CASCA, &json);
-                }
+        // Toda mudança vinda da casca é gravada, a primeira inclusive (o primeiro Ctrl+/Ctrl−
+        // do aluno é a primeira mudança que ela avisa; a abertura não avisa nada).
+        let atual = self.banco.ler(secoes::TEMA).ok().flatten();
+        let fabrica = self.banco.ativo().is_ok_and(|p| p.de_fabrica);
+        // No de fábrica, o tema padrão não é mudança.
+        let padrao = fabrica && atual.is_none() && preferencias.tema == TEMAS[0].id;
+        if !padrao && atual.as_deref() != Some(preferencias.tema.as_str()) {
+            let tema = preferencias.tema.clone();
+            self.gravar_secao(secoes::TEMA, &tema);
+        }
+        // Ribbon recolhido, densidade, escala, painéis e tela cheia, na hora.
+        if let Ok(json) = serde_json::to_string(preferencias) {
+            let antes = self.banco.ler(secoes::CASCA).ok().flatten();
+            if antes.as_deref() != Some(json.as_str()) {
+                self.gravar_secao(secoes::CASCA, &json);
             }
         }
-        self.tema_sincronizado = true;
     }
 }
 
@@ -1692,6 +1693,148 @@ mod testes {
         };
         ctx.run_ui(entrada, |ui| c.desenhar(ui))
             .drop_without_applying_deltas();
+    }
+
+    fn app_em(pasta: &Path) -> AppPianoTutor {
+        AppPianoTutor::com_dispositivos(Dispositivos {
+            pasta_sessoes: Some(pasta.join("sessoes")),
+            ..Dispositivos::sem_hardware()
+        })
+    }
+
+    fn quadro_em(c: &mut Casca<AppPianoTutor>, ctx: &Context, t: f64, eventos: Vec<Event>) {
+        let mods = if eventos.is_empty() {
+            Modifiers::NONE
+        } else {
+            Modifiers::COMMAND
+        };
+        let entrada = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 800.0))),
+            time: Some(t),
+            events: std::iter::once(Event::ModifiersChanged(mods))
+                .chain(eventos)
+                .collect(),
+            ..Default::default()
+        };
+        ctx.run_ui(entrada, |ui| c.desenhar(ui))
+            .drop_without_applying_deltas();
+    }
+
+    fn ctrl_tecla(key: Key) -> Vec<Event> {
+        vec![Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        }]
+    }
+
+    /// Abre o app como o executável: preferências salvas aplicadas antes do primeiro quadro.
+    fn abrir_como_o_executavel(pasta: &Path) -> (Casca<AppPianoTutor>, Context) {
+        let janela = preferencias_da_janela_em(pasta);
+        let mut c = Casca::nova(app_em(pasta), config()).expect("casca");
+        if let Some(p) = janela {
+            c.aplicar_preferencias(&p);
+        }
+        (c, Context::default())
+    }
+
+    #[test]
+    fn o_zoom_por_ctrl_menos_e_gravado_e_volta_na_proxima_execucao() {
+        let dados = tempfile::tempdir().expect("dados");
+        let (mut c, ctx) = abrir_como_o_executavel(dados.path());
+        for i in 0..4 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        assert!((ctx.zoom_factor() - 1.0).abs() < 1e-6);
+        quadro_em(&mut c, &ctx, 0.5, ctrl_tecla(Key::Minus));
+        for i in 6..10 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        let zoom = ctx.zoom_factor();
+        assert!(zoom < 1.0, "o Ctrl+- reduziu o zoom: {zoom}");
+        drop(c);
+
+        let salvas = preferencias_da_janela_em(dados.path()).expect("a janela foi gravada");
+        assert!(
+            (salvas.escala - zoom).abs() < 1e-3,
+            "gravado {} esperado {zoom}",
+            salvas.escala
+        );
+        // Segunda execução: o zoom volta e continua depois dos primeiros quadros.
+        let (mut c, ctx) = abrir_como_o_executavel(dados.path());
+        for i in 0..6 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        assert!(
+            (ctx.zoom_factor() - zoom).abs() < 1e-3,
+            "reaplicado: {} esperado {zoom}",
+            ctx.zoom_factor()
+        );
+    }
+
+    #[test]
+    fn estilo_do_menu_e_grupos_abertos_sao_gravados_com_a_primeira_mudanca_e_voltam() {
+        use bancada_casca::EstiloMenu;
+        let dados = tempfile::tempdir().expect("dados");
+        // Uma execução anterior deixou grupos do menu abertos.
+        let (mut c, ctx) = abrir_como_o_executavel(dados.path());
+        for i in 0..3 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        let mut p = c.preferencias();
+        p.menu_aberto.insert("cursos".to_owned(), true);
+        c.aplicar_preferencias(&p);
+        // O usuário troca o estilo (a primeira mudança que a casca avisa): grava tudo.
+        c.definir_estilo_menu(EstiloMenu::Plano);
+        for i in 3..8 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        drop(c);
+        let salvas = preferencias_da_janela_em(dados.path()).expect("gravadas");
+        assert_eq!(salvas.estilo_menu, Some(EstiloMenu::Plano));
+        assert_eq!(salvas.menu_aberto.get("cursos"), Some(&true));
+        let (mut c, ctx) = abrir_como_o_executavel(dados.path());
+        for i in 0..4 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        assert_eq!(c.preferencias().estilo_menu, Some(EstiloMenu::Plano));
+        assert_eq!(c.preferencias().menu_aberto.get("cursos"), Some(&true));
+    }
+
+    #[test]
+    fn abrir_e_desenhar_sem_mexer_em_nada_nao_cria_o_perfil_pessoal() {
+        let dados = tempfile::tempdir().expect("dados");
+        let (mut c, ctx) = abrir_como_o_executavel(dados.path());
+        for i in 0..8 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        assert!(c.app.perfis().1.expect("ativo").de_fabrica);
+        assert!(preferencias_da_janela_em(dados.path()).is_none());
+    }
+
+    #[test]
+    fn o_zoom_por_ctrl_mais_tambem_persiste_numa_pasta_com_preferencias_antigas() {
+        // Pasta que já tem um tema gravado, mas ainda nenhuma preferência da janela.
+        let dados = tempfile::tempdir().expect("dados");
+        {
+            let mut a = app_em(dados.path());
+            a.gravar_secao(secoes::TEMA, TEMAS[1].id);
+        }
+        let (mut c, ctx) = abrir_como_o_executavel(dados.path());
+        for i in 0..4 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        quadro_em(&mut c, &ctx, 0.5, ctrl_tecla(Key::Equals));
+        for i in 6..10 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        let zoom = ctx.zoom_factor();
+        assert!(zoom > 1.0, "o Ctrl++ aumentou o zoom: {zoom}");
+        drop(c);
+        let salvas = preferencias_da_janela_em(dados.path()).expect("gravada");
+        assert!((salvas.escala - zoom).abs() < 1e-3, "{}", salvas.escala);
     }
 
     fn apertar(c: &mut Casca<AppPianoTutor>, ctx: &Context, key: Key, mods: Modifiers) {
