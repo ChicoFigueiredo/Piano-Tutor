@@ -16,6 +16,7 @@
 use crate::abertura::{self, Abertura};
 use crate::acoes;
 use crate::acordes::EstadoAcordes;
+use crate::arvore_curso::{DestinoCurso, e_rota_de_curso, tela_da_rota};
 use crate::baixar_sf2::{BaixadorSf2, FLUIDR3_GM, abridor_http, caminho_baixado};
 use crate::calibracao::{Calibracao, PerfilTeclado};
 use crate::chamada_app::ChamadaAtiva;
@@ -50,8 +51,9 @@ use crate::{tela_acordes, tela_calibracao, tela_cursos, tela_exercicios, tela_ri
 use crate::{tela_espelho, tela_monitor, tela_timbres};
 use bancada_casca::casca::Preferencias;
 use bancada_casca::{
-    Aba, Acao, AppCasca, ConfigCasca, Elo, GrupoNavegacao, ItemNavegacao, Local, ModoRibbon,
-    Notificacao, Pedido, Rota, SegmentoStatus, Tom, abrir, egui, link_item, notificar, pedir,
+    Aba, Acao, AppCasca, ConfigCasca, Elo, EstiloMenu, GrupoNavegacao, ItemNavegacao, Local,
+    ModoRibbon, Notificacao, Pedido, Rota, SegmentoStatus, Tom, abrir, egui, link_item, notificar,
+    pedir,
 };
 use piano_tutor_core::midi::EventoMidi;
 use piano_tutor_core::teclado::{AcaoTecla, EventoTecla, OrigemEventos};
@@ -82,9 +84,13 @@ const ROTAS_LEMBRADAS: [&str; 11] = [
     ROTA_REVISAO,
 ];
 
-/// A rota (de `ROTAS_LEMBRADAS`) que `texto` nomeia, se nomear alguma.
-fn rota_lembrada(texto: &str) -> Option<&'static str> {
-    ROTAS_LEMBRADAS.into_iter().find(|r| *r == texto)
+/// A rota que `texto` nomeia, se o app a conhece: uma das `ROTAS_LEMBRADAS` ou uma de dentro de
+/// um Curso (Ficha, Seção, Aula, Exercício; se o Curso ainda existe é conferido por quem abre).
+fn rota_lembrada(texto: &str) -> Option<String> {
+    if let Some(r) = ROTAS_LEMBRADAS.into_iter().find(|r| *r == texto) {
+        return Some(r.to_owned());
+    }
+    DestinoCurso::de_rota(texto).map(|d| d.rota())
 }
 
 /// Título da janela.
@@ -189,7 +195,13 @@ pub struct AppPianoTutor {
     /// Configuração do teclado (divisão, camada, efeitos, timbre das demonstrações) como o app a
     /// aplicou ou gravou por último: quando uma tela a muda sozinha, o app grava `som`.
     config_som_vista: Option<ConfigTeclado>,
+    /// A tela que desenha a rota aberta (`cursos` para tudo de dentro de um Curso de tutor,
+    /// `exercicios` para a fábrica): é o que o resto do app compara.
     rota_atual: String,
+    /// A rota inteira aberta no centro (Aula e Exercício de Curso incluídos).
+    rota_completa: String,
+    /// Curso e Aula (ou Lição) cujo "Professor fala" foi aplicado por último.
+    aula_do_professor: Option<(String, String)>,
     relogio: Arc<dyn Relogio>,
     ultimo_quadro: Option<u64>,
     aviso_instalado: bool,
@@ -306,6 +318,8 @@ impl AppPianoTutor {
             retratos_gravados: Vec::new(),
             config_som_vista: None,
             rota_atual: String::new(),
+            rota_completa: String::new(),
+            aula_do_professor: None,
             relogio: d.relogio,
             ultimo_quadro: None,
             aviso_instalado: false,
@@ -333,8 +347,8 @@ impl AppPianoTutor {
             s::ATALHOS => r::retrato_atalhos(&self.partitura),
             // Telas que não se lembram (Calibração, Sobre) e o quadro antes da primeira tela
             // deixam valer a última rota gravada.
-            s::APP => match rota_lembrada(&self.rota_atual) {
-                Some(rota) => r::retrato_app(rota),
+            s::APP => match self.rota_para_lembrar() {
+                Some(rota) => r::retrato_app(&rota),
                 None => self
                     .retratos_gravados
                     .iter()
@@ -350,6 +364,8 @@ impl AppPianoTutor {
     fn carregar_retratos(&mut self) {
         use crate::retratos::{self as r, secoes as s};
         self.retratos_gravados.clear();
+        // O "Professor fala" por Aula é do perfil: a Aula aberta o lê de novo.
+        self.aula_do_professor = None;
         for secao in s::TODAS {
             let t = ler_secao(&self.banco, secao);
             match secao {
@@ -1200,7 +1216,20 @@ pub fn config() -> ConfigCasca {
     config.definicoes_de_fontes = Some(crate::partitura_visual::bravura::fontes_com_bravura());
     config.icone_janela = Some(crate::icones::icone_janela());
     config.id_app = Some("piano-tutor".to_owned());
+    // O menu em Submenus cabe a Árvore do Curso; o usuário troca pelas Ações do menu (Exibir).
+    config.estilo_menu = EstiloMenu::Submenus;
     config
+}
+
+/// As rotas cuja trilha leva os controles da Aula: Aula e Exercício de um Curso de tutor e a
+/// tela guiada do Curso de fábrica.
+fn rota_tem_controles_da_aula(texto: &str) -> bool {
+    texto == ROTA_EXERCICIOS
+        || texto.starts_with(&format!("{ROTA_EXERCICIOS}:"))
+        || matches!(
+            DestinoCurso::de_rota(texto),
+            Some(DestinoCurso::Aula { .. } | DestinoCurso::Exercicio { .. })
+        )
 }
 
 impl AppCasca for AppPianoTutor {
@@ -1230,10 +1259,7 @@ impl AppCasca for AppPianoTutor {
                     ItemNavegacao::novo(ROTA_SOBRE, "Sobre", "sobre"),
                 ],
             ),
-            GrupoNavegacao::novo(
-                "Cursos",
-                vec![ItemNavegacao::novo(ROTA_CURSOS, "Cursos", "exercicios")],
-            ),
+            self.grupo_cursos(),
             GrupoNavegacao::novo(
                 "Tutor",
                 vec![ItemNavegacao::novo(
@@ -1245,9 +1271,10 @@ impl AppCasca for AppPianoTutor {
         ]
     }
 
-    /// A rota de `PIANO_TUTOR_ROTA` (por exemplo `exercicios`, para capturas e demonstração); sem
-    /// ela, a última tela aberta no perfil; sem nenhuma das duas, o Início. Valor desconhecido
-    /// vale como ausente.
+    /// A rota de `PIANO_TUTOR_PLAYER` (o Exercício `<curso>/<lição>/<exercício>`, para demonstração)
+    /// ou de `PIANO_TUTOR_ROTA` (por exemplo `exercicios`, para capturas e demonstração); sem
+    /// elas, a última tela aberta no perfil; sem nenhuma, o Início. Valor desconhecido, ou de um
+    /// Curso que não existe mais, vale como ausente.
     fn rota_inicial(&self) -> Rota {
         let pedida = std::env::var("PIANO_TUTOR_ROTA").unwrap_or_default();
         let gravada =
@@ -1255,17 +1282,21 @@ impl AppCasca for AppPianoTutor {
                 .unwrap_or_default();
         // A Calibração só abre por pedido explícito (demonstração), nunca pela lembrança.
         let pedida = if pedida == ROTA_CALIBRACAO {
-            Some(ROTA_CALIBRACAO)
+            Some(ROTA_CALIBRACAO.to_owned())
         } else {
-            rota_lembrada(&pedida)
+            self.rota_do_ambiente_do_player()
+                .or_else(|| self.rota_existente(&pedida))
         };
         pedida
-            .or_else(|| rota_lembrada(&gravada))
+            .or_else(|| self.rota_existente(&gravada))
             .map_or_else(|| Rota::nova(ROTA_INICIO), Rota::nova)
     }
 
     fn trilha(&self, rota: &Rota) -> Vec<Elo> {
         let inicio = || Elo::link("Início", ROTA_INICIO);
+        if let Some(destino) = DestinoCurso::de_rota(rota.como_texto()) {
+            return self.trilha_de_curso(&destino);
+        }
         match rota.como_texto() {
             ROTA_SOBRE => vec![inicio(), Elo::texto("Sobre")],
             ROTA_TECLADO => vec![inicio(), Elo::texto("Teclado")],
@@ -1277,30 +1308,56 @@ impl AppCasca for AppPianoTutor {
             ROTA_EXERCICIOS => vec![inicio(), Elo::texto("Exercícios")],
             ROTA_GRAVACAO => vec![inicio(), Elo::texto("Gravar e ouvir")],
             ROTA_PARTITURA => vec![inicio(), Elo::texto("Partitura")],
-            ROTA_CURSOS => vec![inicio(), Elo::texto("Cursos")],
             ROTA_REVISAO => vec![inicio(), Elo::texto("Revisão do tutor")],
             _ => vec![Elo::texto("Início")],
         }
     }
 
+    /// O topo do grupo Cursos: o seletor de Curso, acima da Árvore do Curso.
+    fn desenhar_topo_do_grupo(&mut self, ui: &mut egui::Ui, id: &str) {
+        if id == crate::arvore_curso::ID_TOPO_SELETOR {
+            self.desenhar_seletor_de_curso(ui);
+        }
+    }
+
+    /// À direita da trilha: os controles da Aula aberta ("Professor fala"), só nas rotas de
+    /// Aula e Exercício.
+    fn desenhar_controles_da_trilha(&mut self, ui: &mut egui::Ui, rota: &Rota, _local: Local) {
+        if rota_tem_controles_da_aula(rota.como_texto()) {
+            self.desenhar_controles_da_aula(ui);
+        }
+    }
+
     fn desenhar_pagina(&mut self, ui: &mut egui::Ui, rota: &Rota, _local: Local) {
         self.processar_quadro(ui.ctx());
+        let texto = rota.como_texto();
+        // A tela que desenha a rota: tudo de dentro de um Curso de tutor é `cursos` e o Curso de
+        // fábrica usa a tela guiada de `exercicios`.
+        let tela = tela_da_rota(texto).to_owned();
         let anterior = self.rota_atual.clone();
-        rota.como_texto().clone_into(&mut self.rota_atual);
+        self.rota_atual.clone_from(&tela);
+        let destino_novo = self.rota_completa != texto;
+        if destino_novo {
+            texto.clone_into(&mut self.rota_completa);
+        }
         self.ao_mudar_de_rota(&anterior);
+        if destino_novo && e_rota_de_curso(texto) {
+            self.abrir_destino_de_curso(ui.ctx());
+        }
+        self.sincronizar_professor_da_aula();
         let com_teclado = [ROTA_TECLADO, ROTA_ACORDES, ROTA_EXERCICIOS, ROTA_CURSOS];
-        if rota.como_texto() != ROTA_ACORDES && rota.como_texto() != ROTA_EXERCICIOS {
+        if tela != ROTA_ACORDES && tela != ROTA_EXERCICIOS {
             self.espelho.limpar_guias();
         }
-        if !com_teclado.contains(&rota.como_texto()) {
+        if !com_teclado.contains(&tela.as_str()) {
             // Fora da tela Espelho ninguém recebe o "solta": não deixa nota presa.
             self.espelho.liberar_simulacao();
         }
-        if rota.como_texto() != ROTA_REVISAO {
+        if tela != ROTA_REVISAO {
             // Fora da revisão nada continua tocando nem falando.
             self.revisao.ao_sair(&mut self.som);
         }
-        match rota.como_texto() {
+        match tela.as_str() {
             ROTA_REVISAO => tela_revisao::desenhar_tela(ui, &mut self.revisao, &mut self.som),
             ROTA_TECLADO => tela_espelho::desenhar_tela(ui, &mut self.espelho),
             ROTA_MONITOR => {
@@ -1315,6 +1372,7 @@ impl AppCasca for AppPianoTutor {
             }
             ROTA_GRAVACAO => tela_gravacao::desenhar_tela(ui, &mut self.gravacao, &mut self.som),
             ROTA_CURSOS => {
+                let destino = DestinoCurso::de_rota(texto).unwrap_or(DestinoCurso::Ficha);
                 let acoes = tela_cursos::desenhar_tela(
                     ui,
                     &mut self.cursos,
@@ -1325,6 +1383,7 @@ impl AppCasca for AppPianoTutor {
                         chamada: self.chamada.as_ref(),
                         fabrica: &self.exercicios,
                     },
+                    &destino,
                 );
                 self.executar_acoes_cursos(ui.ctx(), acoes);
             }
@@ -2466,5 +2525,25 @@ mod testes {
             textos.iter().any(|t| t.starts_with("Áudio: ")),
             "{textos:?}"
         );
+    }
+    #[test]
+    fn controles_da_trilha_so_nas_rotas_de_aula_e_exercicio() {
+        assert!(!super::rota_tem_controles_da_aula(ROTA_INICIO));
+        assert!(
+            !super::rota_tem_controles_da_aula(ROTA_CURSOS),
+            "Ficha do Curso"
+        );
+        assert!(
+            !super::rota_tem_controles_da_aula("cursos:luciano:secao-3"),
+            "Seção"
+        );
+        assert!(super::rota_tem_controles_da_aula(
+            "cursos:luciano:secao-3:aula-3"
+        ));
+        assert!(super::rota_tem_controles_da_aula(
+            "cursos:luciano:secao-3:aula-3:ode"
+        ));
+        assert!(super::rota_tem_controles_da_aula("cursos:fabrica:licao-1"));
+        assert!(super::rota_tem_controles_da_aula(ROTA_EXERCICIOS));
     }
 }

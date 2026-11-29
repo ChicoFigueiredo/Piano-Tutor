@@ -128,6 +128,15 @@ pub fn abas() -> Vec<Aba> {
                 ],
             ))
             .grupo(Grupo::novo(
+                "menu",
+                "Menu lateral",
+                &[
+                    ids_casca::MENU_PLANO,
+                    ids_casca::MENU_ACORDEAO,
+                    ids_casca::MENU_SUBMENUS,
+                ],
+            ))
+            .grupo(Grupo::novo(
                 "janela",
                 "Janela",
                 &[
@@ -291,6 +300,20 @@ mod testes {
         assert!(ids_exibir.contains(&ids_casca::RIBBON_RECOLHER));
         for t in TEMAS {
             assert!(ids_exibir.contains(&ids::tema(t.id).as_str()));
+        }
+    }
+
+    #[test]
+    fn exibir_deixa_o_usuario_trocar_o_estilo_do_menu_lateral() {
+        let abas = abas();
+        let exibir = abas.iter().find(|a| a.id == "exibir").expect("aba Exibir");
+        let ids_exibir: Vec<&str> = exibir.acoes().collect();
+        for id in [
+            ids_casca::MENU_PLANO,
+            ids_casca::MENU_ACORDEAO,
+            ids_casca::MENU_SUBMENUS,
+        ] {
+            assert!(ids_exibir.contains(&id), "falta {id} em Exibir");
         }
     }
 }

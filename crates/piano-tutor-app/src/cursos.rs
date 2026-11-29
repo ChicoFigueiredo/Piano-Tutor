@@ -1076,6 +1076,11 @@ impl EstadoCursos {
         }
     }
 
+    /// O progresso do Curso sem copiar (o menu lateral o lê a cada quadro).
+    pub fn progresso_de(&self, curso: &str) -> Option<&ProgressoCurso> {
+        self.progressos.get(curso)
+    }
+
     pub fn progresso(&self, curso: &str) -> ProgressoCurso {
         self.progressos.get(curso).cloned().unwrap_or_default()
     }

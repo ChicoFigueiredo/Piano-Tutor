@@ -9,9 +9,11 @@
 //! - [`AppPianoTutor::ao_mudar_de_rota`] encerra o `mpv`, a voz e a Chamada ao sair da tela.
 
 use super::*;
+use crate::arvore_curso::{self, DestinoCurso, TelaDaAula, achar_licao};
 use crate::chamada_app::{OrigemChamada, SaidaChamada, chamadas_da_partitura, chamadas_de_fabrica};
 use crate::cursos::{EventoFabrica, EventoPratica, Mensagem, mao_para_partitura};
 use crate::professor_falante::Momento;
+use crate::professor_por_aula::FalaPorAula;
 use crate::tela_cursos::AcaoCursos;
 use piano_tutor_core::NotaMidi;
 use piano_tutor_core::comparador::EventoEsperado;
@@ -233,7 +235,7 @@ impl AppPianoTutor {
                 AcaoCursos::IniciarChamadaCurso => self.iniciar_chamada_do_curso(),
                 AcaoCursos::IniciarChamadaFabrica => self.iniciar_chamada_de_fabrica(),
                 AcaoCursos::PararChamada => self.parar_chamada(),
-                AcaoCursos::ProfessorFala(ligado) => self.professor.definir_ligado(ligado),
+                AcaoCursos::ProfessorFala(ligado) => self.definir_professor_da_aula(ligado),
                 AcaoCursos::Dizer(texto) => {
                     self.professor.anunciar(&texto);
                 }
@@ -258,6 +260,369 @@ impl AppPianoTutor {
                         abrir(ctx, ROTA_EXERCICIOS);
                     }
                 }
+            }
+        }
+    }
+}
+
+/// A Aula (ou Lição, no Curso de fábrica) a que o "Professor fala" se refere agora.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct AulaDoProfessor {
+    pub curso: String,
+    pub licao: String,
+    /// A Aula traz o vídeo do próprio tutor (então o professor falante começa desligado).
+    pub tem_video_do_tutor: bool,
+}
+
+impl AppPianoTutor {
+    // --- menu, trilha e rotas ---------------------------------------------------------------
+
+    /// O grupo "Cursos" do menu lateral: a Ficha e a Árvore do Curso escolhido.
+    pub(super) fn grupo_cursos(&self) -> GrupoNavegacao {
+        let curso = self.cursos.curso_selecionado();
+        let vazio = crate::cursos::ProgressoCurso::default();
+        let progresso = self.cursos.progresso_de(&curso.id).unwrap_or(&vazio);
+        arvore_curso::grupo_cursos(
+            curso,
+            progresso,
+            self.cursos.usar_nao_revisado,
+            &self.exercicios,
+        )
+    }
+
+    /// Início › Curso › Seção › Aula › Exercício (Início › Curso › Lição › Exercício na fábrica).
+    pub(super) fn trilha_de_curso(&self, destino: &DestinoCurso) -> Vec<Elo> {
+        let curso = destino
+            .curso()
+            .and_then(|id| self.cursos.cursos.iter().find(|c| c.id == id))
+            .or_else(|| {
+                destino
+                    .curso()
+                    .is_none()
+                    .then(|| self.cursos.curso_selecionado())
+            });
+        let mut elos = vec![Elo::link("Início", ROTA_INICIO)];
+        elos.extend(
+            arvore_curso::trilha(curso, &self.exercicios, destino)
+                .into_iter()
+                .map(|e| match e.rota {
+                    Some(r) => Elo::link(e.rotulo, r.as_str()),
+                    None => Elo::texto(e.rotulo),
+                }),
+        );
+        elos
+    }
+
+    /// `texto` como rota a abrir, se o app a conhece e, sendo de um Curso, ele ainda a tem.
+    pub(super) fn rota_existente(&self, texto: &str) -> Option<String> {
+        let rota = rota_lembrada(texto)?;
+        match DestinoCurso::de_rota(&rota) {
+            Some(d) if !arvore_curso::destino_existe(&self.cursos.cursos, &self.exercicios, &d) => {
+                None
+            }
+            _ => Some(rota),
+        }
+    }
+
+    /// A rota do Exercício que `PIANO_TUTOR_PLAYER=<curso>/<lição>/<exercício>[/editar]` pede.
+    pub(super) fn rota_do_ambiente_do_player(&self) -> Option<String> {
+        let pedido = std::env::var("PIANO_TUTOR_PLAYER").ok()?;
+        let mut partes = pedido.split('/');
+        let (curso, licao, exercicio) = (partes.next()?, partes.next()?, partes.next()?);
+        let c = self.cursos.cursos.iter().find(|c| c.id == curso)?;
+        let secao = c
+            .arvore
+            .iter()
+            .find(|s| s.licoes.iter().any(|l| l.id == licao))?;
+        self.rota_existente(
+            &DestinoCurso::Exercicio {
+                curso: curso.to_owned(),
+                secao: Some(secao.id.clone()),
+                licao: licao.to_owned(),
+                exercicio: exercicio.to_owned(),
+            }
+            .rota(),
+        )
+    }
+
+    /// A rota que o perfil guarda para a próxima abertura: a tela aberta; de dentro de um Curso,
+    /// a Seção (o app não abre um vídeo sozinho ao ser aberto).
+    pub(super) fn rota_para_lembrar(&self) -> Option<String> {
+        let completa = tela_da_rota(&self.rota_completa) == self.rota_atual;
+        let texto = if completa {
+            self.rota_completa.as_str()
+        } else {
+            self.rota_atual.as_str()
+        };
+        let texto = DestinoCurso::de_rota(texto)
+            .map_or_else(|| texto.to_owned(), |d| d.para_lembrar().rota());
+        rota_lembrada(&texto)
+    }
+
+    // --- abrir a rota de um Curso -----------------------------------------------------------
+
+    /// Fecha o que a Aula de tutor aberta mantinha: Player, Exercício, Chamada, voz e partitura.
+    pub(super) fn fechar_aula_de_tutor(&mut self) {
+        if self.cursos.aberto.is_none() && self.cursos.player.is_none() {
+            return;
+        }
+        self.parar_chamada();
+        self.professor.fechar();
+        self.cursos.partitura.parar(&mut self.som);
+        self.cursos.partitura.limpar_pratica();
+        self.cursos.fechar_exercicio();
+        crate::tela_player_aula::fechar_player(&mut self.cursos);
+    }
+
+    /// Abre o que a rota inteira (`rota_completa`) pede: escolhe o Curso, fecha o que estava
+    /// aberto e abre a Aula ou o Exercício (a Ficha e a Seção só fecham).
+    pub(super) fn abrir_destino_de_curso(&mut self, ctx: &egui::Context) {
+        let Some(destino) = DestinoCurso::de_rota(&self.rota_completa) else {
+            return;
+        };
+        if let Some(id) = destino.curso() {
+            if !self.cursos.cursos.iter().any(|c| c.id == id) {
+                self.fechar_aula_de_tutor();
+                self.cursos.mensagem = Some(Mensagem::erro(format!(
+                    "O Curso «{id}» não está instalado."
+                )));
+                return;
+            }
+            self.cursos.selecionar_por_id(id);
+        }
+        match &destino {
+            DestinoCurso::Ficha | DestinoCurso::Secao { .. } => self.fechar_aula_de_tutor(),
+            DestinoCurso::Aula { curso, licao, .. } if curso == crate::cursos::ID_FABRICA => {
+                self.fechar_aula_de_tutor();
+                self.abrir_licao_de_fabrica(licao);
+            }
+            DestinoCurso::Exercicio {
+                curso, exercicio, ..
+            } if curso == crate::cursos::ID_FABRICA => {
+                self.fechar_aula_de_tutor();
+                self.abrir_exercicio_de_fabrica(exercicio);
+            }
+            DestinoCurso::Aula { licao, .. } => self.abrir_aula_de_tutor(ctx, licao, None),
+            DestinoCurso::Exercicio {
+                licao, exercicio, ..
+            } => self.abrir_aula_de_tutor(ctx, licao, Some(exercicio)),
+        }
+        self.sincronizar_professor_da_aula();
+    }
+
+    fn abrir_licao_de_fabrica(&mut self, licao: &str) {
+        let Some(li) = self.exercicios.posicao_licao(licao) else {
+            return;
+        };
+        // Já num Exercício dela: fica onde está.
+        if self.exercicios.exercicio().is_some_and(|x| x.licao == li) {
+            return;
+        }
+        let antes = self.exercicios.indice();
+        self.exercicios.abrir_licao(li);
+        if self.exercicios.indice() != antes {
+            self.parar_chamada();
+        }
+    }
+
+    fn abrir_exercicio_de_fabrica(&mut self, exercicio: &str) {
+        let Some(i) = self.exercicios.posicao(exercicio) else {
+            return;
+        };
+        let antes = self.exercicios.indice();
+        if !self.exercicios.selecionar(i) {
+            self.exercicios.mensagem = self.exercicios.motivo_bloqueio(i);
+            return;
+        }
+        if self.exercicios.indice() != antes {
+            self.parar_chamada();
+        }
+    }
+
+    /// O primeiro Exercício que o aluno pode abrir na Aula `licao` do Curso escolhido.
+    fn primeiro_exercicio_da_aula(&self, licao: &str) -> Option<String> {
+        achar_licao(self.cursos.curso_selecionado(), licao)
+            .and_then(|l| l.visiveis(self.cursos.usar_nao_revisado).next())
+            .map(|x| x.id.clone())
+    }
+
+    fn abrir_aula_de_tutor(&mut self, ctx: &egui::Context, licao: &str, exercicio: Option<&str>) {
+        let Some((tela, n)) = crate::tela_cursos::tela_da_aula(&self.cursos, licao) else {
+            self.fechar_aula_de_tutor();
+            return;
+        };
+        self.sincronizar_professor_da_aula();
+        // Com o Player já aberto nesta Aula, só leva o vídeo ao trecho.
+        let com_player = matches!(tela, TelaDaAula::Player | TelaDaAula::Video);
+        let reposicionado = com_player
+            && crate::tela_player_aula::posicionar_player(&mut self.cursos, licao, exercicio);
+        if !reposicionado {
+            self.fechar_aula_de_tutor();
+        }
+        // O Exercício pedido (ou, na Aula sem vídeo, o primeiro) abre na partitura.
+        let primeiro = self.primeiro_exercicio_da_aula(licao);
+        let a_abrir = match (exercicio, tela) {
+            (Some(x), _) => Some(x.to_owned()),
+            (None, TelaDaAula::PartituraETeclado) => primeiro.clone(),
+            (None, _) => None,
+        };
+        if let Some(x) = &a_abrir
+            && self.cursos.abrir_exercicio(licao, x).is_ok()
+        {
+            self.executar_acoes_cursos(ctx, vec![AcaoCursos::AbriuExercicio]);
+        }
+        if com_player && !reposicionado {
+            crate::tela_player_aula::abrir_player(&mut self.cursos, licao, exercicio);
+            // O vídeo não abriu: a Aula cai para a partitura, já no primeiro Exercício.
+            if self.cursos.player.is_none() && a_abrir.is_none() && n > 0 {
+                // Abrir o Exercício limpa o aviso do vídeo: ele continua à vista.
+                let aviso = self.cursos.aviso_video.clone();
+                if let Some(x) = &primeiro
+                    && self.cursos.abrir_exercicio(licao, x).is_ok()
+                {
+                    self.executar_acoes_cursos(ctx, vec![AcaoCursos::AbriuExercicio]);
+                }
+                self.cursos.aviso_video = aviso;
+            }
+        }
+    }
+
+    // --- Professor fala por Aula ------------------------------------------------------------
+
+    /// A Aula (ou Lição de fábrica) a que o "Professor fala" se refere agora, se há uma.
+    pub(super) fn aula_aberta(&self) -> Option<AulaDoProfessor> {
+        match self.rota_atual.as_str() {
+            ROTA_CURSOS => {
+                let (DestinoCurso::Aula { curso, licao, .. }
+                | DestinoCurso::Exercicio { curso, licao, .. }) =
+                    DestinoCurso::de_rota(&self.rota_completa)?
+                else {
+                    return None;
+                };
+                let c = self.cursos.cursos.iter().find(|c| c.id == curso)?;
+                let l = achar_licao(c, &licao)?;
+                Some(AulaDoProfessor {
+                    curso,
+                    licao,
+                    tem_video_do_tutor: arvore_curso::tem_video_do_tutor(l),
+                })
+            }
+            ROTA_EXERCICIOS => {
+                let l = self.exercicios.licao_atual()?;
+                Some(AulaDoProfessor {
+                    curso: crate::cursos::ID_FABRICA.to_owned(),
+                    licao: l.id.clone(),
+                    tem_video_do_tutor: false,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn fala_por_aula(&self, curso: &str) -> FalaPorAula {
+        FalaPorAula::de_texto(&ler_secao(&self.banco, &secoes::professor_fala(curso)))
+    }
+
+    /// Ao abrir uma Aula (ou trocar de Lição na fábrica), põe o "Professor fala" no que o perfil
+    /// guarda para ela ou, sem escolha, no valor inicial (desligado se ela tem o vídeo do tutor).
+    pub(super) fn sincronizar_professor_da_aula(&mut self) {
+        let atual = self.aula_aberta();
+        let chave = atual.as_ref().map(|a| (a.curso.clone(), a.licao.clone()));
+        if chave == self.aula_do_professor {
+            return;
+        }
+        self.aula_do_professor = chave;
+        if let Some(a) = atual {
+            let ligado = self
+                .fala_por_aula(&a.curso)
+                .valor(&a.licao, a.tem_video_do_tutor);
+            self.professor.aplicar_ligado(ligado);
+        }
+    }
+
+    /// O aluno liga ou desliga o "Professor fala": vale já e fica salvo para esta Aula no perfil
+    /// ativo.
+    pub(super) fn definir_professor_da_aula(&mut self, ligado: bool) {
+        self.professor.aplicar_ligado(ligado);
+        let Some(a) = self.aula_aberta() else {
+            return;
+        };
+        let mut f = self.fala_por_aula(&a.curso);
+        if f.definir(&a.licao, ligado) {
+            self.gravar_secao(&secoes::professor_fala(&a.curso), &f.para_texto());
+        }
+        self.aula_do_professor = Some((a.curso, a.licao));
+    }
+
+    /// Os controles da Aula aberta: a caixa "Professor fala" (por Aula, ou por Lição no Curso
+    /// de fábrica). Sem Aula aberta não desenha nada.
+    ///
+    /// A casca a desenha à direita da trilha (`AppCasca::desenhar_controles_da_trilha`).
+    pub fn desenhar_controles_da_aula(&mut self, ui: &mut egui::Ui) {
+        if self.aula_aberta().is_none() {
+            return;
+        }
+        let mut ligado = self.professor.ligado();
+        if ui
+            .checkbox(&mut ligado, "Professor fala")
+            .on_hover_text(
+                "Liga ou desliga a voz do professor e o texto das falas nesta Aula. Começa \
+                 desligado se a Aula tem o vídeo do tutor. Fica salvo por Aula, no perfil.",
+            )
+            .changed()
+        {
+            self.definir_professor_da_aula(ligado);
+        }
+        if self.professor.falando() {
+            ui.label(egui::RichText::new("falando…").weak());
+        }
+    }
+
+    // --- seletor de Curso -------------------------------------------------------------------
+
+    /// A caixa de escolha do Curso (fábrica e tutores, com o selo de confiança): troca o Curso
+    /// ativo e o grava no perfil.
+    ///
+    /// A casca o desenha no topo do grupo Cursos (`AppCasca::desenhar_topo_do_grupo`), também
+    /// dentro das Seções nos Submenus.
+    pub fn desenhar_seletor_de_curso(&mut self, ui: &mut egui::Ui) {
+        let atual = self.cursos.indice_selecionado();
+        let opcoes: Vec<(String, String)> = self
+            .cursos
+            .cursos
+            .iter()
+            .map(|c| {
+                (
+                    arvore_curso::texto_do_curso_no_seletor(c),
+                    format!("Autor: {}", c.autor),
+                )
+            })
+            .collect();
+        let mut escolhido = None;
+        ui.horizontal(|ui| {
+            ui.label("Curso:");
+            egui::ComboBox::from_id_salt("seletor-de-curso")
+                .selected_text(opcoes[atual.min(opcoes.len() - 1)].0.as_str())
+                .width(320.0)
+                .show_ui(ui, |ui| {
+                    for (i, (texto, dica)) in opcoes.iter().enumerate() {
+                        if ui
+                            .selectable_label(i == atual, texto)
+                            .on_hover_text(dica)
+                            .clicked()
+                        {
+                            escolhido = Some(i);
+                        }
+                    }
+                });
+        });
+        ui.add_space(4.0);
+        if let Some(i) = escolhido.filter(|i| *i != atual) {
+            self.cursos.selecionar(i);
+            self.fechar_aula_de_tutor();
+            self.gravar_retratos();
+            if self.rota_completa != ROTA_CURSOS {
+                abrir(ui.ctx(), ROTA_CURSOS);
             }
         }
     }
@@ -766,13 +1131,13 @@ estado = "aprovada"
         for _ in 0..3 {
             quadro(&mut c, &ctx);
         }
-        // Exercício aberto, com áudio do professor e Chamada e resposta.
-        c.app
-            .cursos
-            .abrir_exercicio("s03-a14", "cinco-notas")
-            .expect("abre");
-        c.app
-            .executar_acoes_cursos(&ctx, vec![AcaoCursos::AbriuExercicio]);
+        // Exercício aberto pela rota da Árvore do Curso (a Ficha não mostra mais Exercício),
+        // com áudio do professor e Chamada e resposta.
+        c.abrir(&ctx, rota_do_exercicio().into(), Local::Centro);
+        for _ in 0..3 {
+            quadro(&mut c, &ctx);
+        }
+        assert!(c.app.cursos.aberto.is_some(), "a rota abriu o Exercício");
         for _ in 0..3 {
             quadro(&mut c, &ctx);
         }
@@ -923,9 +1288,10 @@ estado = "aprovada"
         quadro(&mut c, &ctx);
         let fonte = egui::FontId::proportional(14.0);
         let usados = format!(
-            "{}{}«»·…[!]",
+            "{}{}«»·…[!]{}",
             crate::chamada_app::SIMBOLO_ACERTO,
-            crate::chamada_app::SIMBOLO_ERRO
+            crate::chamada_app::SIMBOLO_ERRO,
+            arvore_curso::MARCA_CONCLUIDO
         );
         let faltam: String = usados
             .chars()
@@ -949,5 +1315,370 @@ estado = "aprovada"
         }
         assert_eq!(c.estado.historico.atual().como_texto(), ROTA_CURSOS);
         assert!(c.estado.erros.is_empty(), "{:?}", c.estado.erros);
+    }
+
+    // --- Árvore do Curso, centro e Professor fala por Aula (menu em níveis) ----------------
+
+    const SECAO: &str = "s03";
+
+    fn rota_da_aula(licao: &str) -> String {
+        DestinoCurso::Aula {
+            curso: ID_CURSO.into(),
+            secao: Some(SECAO.into()),
+            licao: licao.into(),
+        }
+        .rota()
+    }
+
+    fn rota_do_exercicio() -> String {
+        DestinoCurso::Exercicio {
+            curso: ID_CURSO.into(),
+            secao: Some(SECAO.into()),
+            licao: "s03-a14".into(),
+            exercicio: "cinco-notas".into(),
+        }
+        .rota()
+    }
+
+    /// Abre a rota no centro e desenha alguns quadros.
+    fn ir(c: &mut Casca<AppPianoTutor>, ctx: &Context, rota: &str) {
+        c.abrir(ctx, rota.into(), Local::Centro);
+        for _ in 0..3 {
+            quadro(c, ctx);
+        }
+        assert!(c.estado.erros.is_empty(), "{:?}", c.estado.erros);
+    }
+
+    fn fala_gravada(app: &AppPianoTutor) -> String {
+        ler_secao(&app.banco, &secoes::professor_fala(ID_CURSO))
+    }
+
+    #[test]
+    fn o_menu_comeca_em_submenus_e_o_usuario_troca_pelas_acoes_da_casca() {
+        assert_eq!(config().estilo_menu, EstiloMenu::Submenus);
+        let (mut c, _d, _m) = casca_com(bancada(true));
+        let ctx = Context::default();
+        quadro(&mut c, &ctx);
+        assert_eq!(c.estado.estilo_menu(), EstiloMenu::Submenus);
+        // As três Ações da casca estão no Ribbon, na aba Exibir.
+        let abas = AppPianoTutor::novo().abas();
+        let exibir = abas.iter().find(|a| a.id == "exibir").expect("Exibir");
+        let ids: Vec<&str> = exibir.acoes().collect();
+        for id in [
+            bancada_casca::ids::MENU_PLANO,
+            bancada_casca::ids::MENU_ACORDEAO,
+            bancada_casca::ids::MENU_SUBMENUS,
+        ] {
+            assert!(ids.contains(&id), "{id}");
+        }
+        bancada_casca::executar(&ctx, bancada_casca::ids::MENU_ACORDEAO);
+        quadro(&mut c, &ctx);
+        quadro(&mut c, &ctx);
+        assert_eq!(c.estado.estilo_menu(), EstiloMenu::Acordeao);
+    }
+
+    #[test]
+    fn o_grupo_cursos_recolhivel_tem_a_ficha_e_a_arvore_do_curso_escolhido() {
+        let mut b = bancada(true);
+        b.app.cursos.selecionar(1);
+        let grupos = b.app.navegacao();
+        let rotulos: Vec<&str> = grupos.iter().map(|g| g.rotulo.as_str()).collect();
+        assert_eq!(rotulos, ["Piano Tutor", "Cursos", "Tutor"]);
+        let g = &grupos[1];
+        assert!(g.recolhivel);
+        assert_eq!(g.itens[0].rota.como_texto(), ROTA_CURSOS, "a Ficha");
+        let secao = &g.itens[1];
+        assert_eq!(secao.rotulo, "Seção 3: Mão direita");
+        let aula = &secao.filhos[1];
+        assert_eq!(aula.rotulo, "Aula 14: Cinco notas");
+        assert_eq!(
+            aula.contagem,
+            Some(4),
+            "aprovados e não revisados que faltam"
+        );
+        assert!(aula.filhos.iter().all(|x| x.contagem.is_none()));
+        // Sem "Usar conteúdo não revisado", só os aprovados contam e aparecem.
+        b.app.cursos.usar_nao_revisado = false;
+        let g = &b.app.navegacao()[1];
+        assert_eq!(g.itens[1].filhos[1].contagem, Some(2));
+        assert_eq!(g.itens[1].filhos[1].filhos.len(), 2);
+        assert!(bancada_casca::navegacao::validar(&b.app.navegacao()).is_empty());
+        // No Curso de fábrica, Lição › Exercício.
+        b.app.cursos.selecionar(0);
+        let g = &b.app.navegacao()[1];
+        assert_eq!(g.itens.len(), 1 + b.app.exercicios.licoes.len());
+        assert!(g.itens[1].rota.como_texto().starts_with("cursos:fabrica:"));
+        assert!(!g.itens[1].filhos.is_empty());
+    }
+
+    #[test]
+    fn a_rota_do_exercicio_abre_o_exercicio_e_a_trilha_e_curso_secao_aula_exercicio() {
+        let (mut c, _d, _m) = casca_com(bancada(true));
+        let ctx = Context::default();
+        ir(&mut c, &ctx, &rota_do_exercicio());
+        assert_eq!(c.app.rota_atual, ROTA_CURSOS);
+        assert_eq!(c.app.cursos.curso_selecionado().id, ID_CURSO);
+        let a = c.app.cursos.aberto.as_ref().expect("Exercício aberto");
+        assert_eq!(a.exercicio.id, "cinco-notas");
+        let trilha: Vec<String> = c
+            .app
+            .trilha(&Rota::nova(rota_do_exercicio()))
+            .iter()
+            .map(|e| format!("{e:?}"))
+            .collect();
+        let texto = trilha.join(" > ");
+        for parte in [
+            "Início",
+            "Curso Sintético de Teste",
+            "Seção 3: Mão direita",
+            "Aula 14: Cinco notas",
+            "Cinco notas no piano",
+        ] {
+            assert!(texto.contains(parte), "{parte} em {texto}");
+        }
+        // Da Ficha ao Exercício e de volta: a Ficha fecha o que estava aberto.
+        ir(&mut c, &ctx, ROTA_CURSOS);
+        assert!(c.app.cursos.aberto.is_none() && c.app.cursos.player.is_none());
+    }
+
+    #[test]
+    fn aula_so_com_video_nao_abre_exercicio_e_sem_o_arquivo_avisa_em_vez_de_quebrar() {
+        let (mut c, _d, _m) = casca_com(bancada(true));
+        let ctx = Context::default();
+        ir(&mut c, &ctx, &rota_da_aula("s03-a12"));
+        assert!(c.app.cursos.aberto.is_none());
+        assert!(c.app.cursos.player.is_none(), "sem a pasta dos vídeos");
+        assert!(
+            c.app.cursos.aviso_video.is_some(),
+            "o aviso diz o que fazer com o vídeo"
+        );
+    }
+
+    #[test]
+    fn aula_com_video_e_exercicio_sem_o_arquivo_cai_na_partitura_e_teclado() {
+        let (mut c, _d, _m) = casca_com(bancada(true));
+        let ctx = Context::default();
+        ir(&mut c, &ctx, &rota_da_aula("s03-a14"));
+        assert!(c.app.cursos.player.is_none());
+        let a = c.app.cursos.aberto.as_ref().expect("primeiro Exercício");
+        assert_eq!(a.exercicio.id, "cinco-notas");
+        assert!(c.app.cursos.aviso_video.is_some());
+    }
+
+    #[test]
+    fn professor_fala_comeca_desligado_com_video_do_tutor_e_a_escolha_fica_por_aula() {
+        let (mut c, _d, _m) = casca_com(bancada(true));
+        let ctx = Context::default();
+        ir(&mut c, &ctx, &rota_do_exercicio());
+        assert!(!c.app.professor.ligado(), "a Aula tem o vídeo do tutor");
+        assert_eq!(fala_gravada(&c.app), "", "nada escolhido, nada gravado");
+        // O aluno liga: vale já e fica no perfil, só para esta Aula.
+        c.app.definir_professor_da_aula(true);
+        assert!(c.app.professor.ligado());
+        assert_eq!(fala_gravada(&c.app), "s03-a14=1\n");
+        // Outra Aula com vídeo volta ao valor inicial; esta guarda a escolha.
+        ir(&mut c, &ctx, &rota_da_aula("s03-a12"));
+        assert!(!c.app.professor.ligado());
+        ir(&mut c, &ctx, &rota_da_aula("s03-a14"));
+        assert!(c.app.professor.ligado());
+        // Desligar de novo também é escolha salva.
+        c.app.definir_professor_da_aula(false);
+        assert_eq!(fala_gravada(&c.app), "s03-a14=0\n");
+        // Trocar de perfil lê o que o outro perfil guarda para a Aula aberta.
+        let meu = c.app.banco.ativo().expect("ativo");
+        assert!(!meu.de_fabrica, "gravar saiu do perfil de fábrica");
+        let outro = c.app.banco.criar("Outro", meu.id).expect("criar");
+        c.app.banco.ativar(outro.id).expect("ativar");
+        c.app.carregar_retratos();
+        c.app.sincronizar_professor_da_aula();
+        assert!(!c.app.professor.ligado());
+        c.app.definir_professor_da_aula(true);
+        c.app.banco.ativar(meu.id).expect("ativar");
+        c.app.carregar_retratos();
+        c.app.sincronizar_professor_da_aula();
+        assert!(
+            !c.app.professor.ligado(),
+            "o perfil de origem manteve o seu"
+        );
+    }
+
+    #[test]
+    fn aula_sem_video_do_tutor_comeca_ligada_e_o_professor_diz_o_antes() {
+        let b = bancada(true);
+        let voz = b.voz.clone();
+        let (mut c, _d, _m) = casca_com(b);
+        let ctx = Context::default();
+        // A Aula passa a não ter o vídeo do tutor: parte do Curso sintético, sem `aula`.
+        c.app.cursos.cursos[1].arvore[0].licoes[1].aula = None;
+        c.app.professor.aplicar_ligado(false);
+        ir(&mut c, &ctx, &rota_da_aula("s03-a14"));
+        assert!(c.app.professor.ligado(), "sem vídeo do tutor, ligado");
+        assert_eq!(
+            c.app
+                .cursos
+                .aberto
+                .as_ref()
+                .map(|a| a.exercicio.id.as_str()),
+            Some("cinco-notas"),
+            "Exercício sem vídeo: partitura e teclado, no primeiro"
+        );
+        assert!(c.app.cursos.player.is_none() && c.app.cursos.aviso_video.is_none());
+        for _ in 0..3 {
+            quadro(&mut c, &ctx);
+        }
+        assert!(
+            voz.pedidos()
+                .contains(&"Vamos tocar as cinco notas.".to_owned()),
+            "{:?}",
+            voz.pedidos()
+        );
+    }
+
+    #[test]
+    fn fabrica_professor_fala_por_licao_e_comeca_ligado() {
+        use crate::arvore_curso::DestinoCurso as D;
+        let (mut c, _d, _m) = casca_com(bancada(false));
+        let ctx = Context::default();
+        let livres: Vec<usize> = (0..c.app.exercicios.licoes.len())
+            .filter(|l| {
+                let f = &c.app.exercicios.faixas[*l];
+                !f.is_empty() && c.app.exercicios.desbloqueado(f.start)
+            })
+            .collect();
+        assert!(livres.len() >= 2, "há Lições liberadas de início");
+        let rota = |l: usize| {
+            let x = &c.app.exercicios.exercicios[c.app.exercicios.faixas[l].start];
+            D::Exercicio {
+                curso: crate::cursos::ID_FABRICA.into(),
+                secao: None,
+                licao: c.app.exercicios.licoes[l].id.clone(),
+                exercicio: x.id.clone(),
+            }
+            .rota()
+        };
+        let (r0, r1) = (rota(livres[0]), rota(livres[1]));
+        let (l0, l1) = (
+            c.app.exercicios.licoes[livres[0]].id.clone(),
+            c.app.exercicios.licoes[livres[1]].id.clone(),
+        );
+        ir(&mut c, &ctx, &r0);
+        assert_eq!(
+            c.app.rota_atual, ROTA_EXERCICIOS,
+            "a tela guiada de Exercícios"
+        );
+        assert_eq!(
+            c.app.exercicios.exercicio().map(|x| x.licao),
+            Some(livres[0])
+        );
+        assert!(c.app.professor.ligado(), "sem vídeo de tutor, ligado");
+        c.app.definir_professor_da_aula(false);
+        let secao = secoes::professor_fala(crate::cursos::ID_FABRICA);
+        assert_eq!(ler_secao(&c.app.banco, &secao), format!("{l0}=0\n"));
+        ir(&mut c, &ctx, &r1);
+        assert!(c.app.professor.ligado(), "outra Lição, outro valor");
+        ir(&mut c, &ctx, &r0);
+        assert!(!c.app.professor.ligado(), "a Lição guardou a escolha");
+        assert!(ler_secao(&c.app.banco, &secao).contains(&format!("{l0}=0")));
+        assert!(!ler_secao(&c.app.banco, &secao).contains(&l1));
+    }
+
+    #[test]
+    fn controles_da_aula_so_aparecem_com_aula_aberta_e_o_seletor_troca_e_grava_o_curso() {
+        let (mut c, _d, _m) = casca_com(bancada(true));
+        let ctx = Context::default();
+        assert!(c.app.aula_aberta().is_none());
+        ir(&mut c, &ctx, &rota_do_exercicio());
+        let aula = c.app.aula_aberta().expect("Aula aberta");
+        assert_eq!(
+            (aula.curso.as_str(), aula.licao.as_str()),
+            (ID_CURSO, "s03-a14")
+        );
+        assert!(aula.tem_video_do_tutor);
+        // As duas funções provisórias desenham sem janela e sem quebrar.
+        let entrada = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+        ctx.run_ui(entrada, |ui| {
+            c.app.desenhar_controles_da_aula(ui);
+            c.app.desenhar_seletor_de_curso(ui);
+        })
+        .drop_without_applying_deltas();
+        // Trocar o Curso ativo grava no perfil e volta à Ficha.
+        c.app.cursos.selecionar(0);
+        c.app.gravar_retratos();
+        c.app.cursos.selecionar_por_id(ID_CURSO);
+        c.app.gravar_retratos();
+        let gravado = ler_secao(&c.app.banco, crate::retratos::secoes::CURSOS);
+        assert!(gravado.contains(ID_CURSO), "{gravado}");
+    }
+
+    #[test]
+    fn rota_de_aula_e_exercicio_e_lembrada_como_secao_e_rota_que_sumiu_volta_ao_inicio() {
+        let (mut c, _d, _m) = casca_com(bancada(true));
+        let ctx = Context::default();
+        ir(&mut c, &ctx, &rota_do_exercicio());
+        let lembrada = c.app.rota_para_lembrar().expect("lembra");
+        assert_eq!(
+            lembrada,
+            DestinoCurso::Secao {
+                curso: ID_CURSO.into(),
+                secao: SECAO.into()
+            }
+            .rota()
+        );
+        assert_eq!(
+            c.app.retrato(crate::retratos::secoes::APP),
+            format!("rota={lembrada}\n")
+        );
+        c.app
+            .gravar_secao(crate::retratos::secoes::APP, &format!("rota={lembrada}\n"));
+        assert_eq!(c.app.rota_inicial().como_texto(), lembrada);
+        c.app.gravar_secao(
+            crate::retratos::secoes::APP,
+            "rota=cursos:outro.curso:s01\n",
+        );
+        assert_eq!(c.app.rota_inicial().como_texto(), ROTA_INICIO);
+    }
+
+    #[test]
+    fn o_player_desenha_em_cada_tela_da_aula_e_a_rota_do_exercicio_reposiciona_o_player_aberto() {
+        use crate::tela_player_aula::EstadoPlayer;
+        let (mut c, _d, _m) = casca_com(bancada(true));
+        let ctx = Context::default();
+        let abrir_player_falso = |c: &mut Casca<AppPianoTutor>, licao: &str| {
+            let trechos = c.app.cursos.trechos_da_licao(licao);
+            let arquivo = std::path::PathBuf::from(format!("{licao}.mp4"));
+            c.app.cursos.player = Some(EstadoPlayer::abrir(licao, arquivo, 0.0, trechos));
+        };
+        // Aula só com vídeo: a tela de vídeo (sem partitura nem teclado).
+        ir(&mut c, &ctx, &rota_da_aula("s03-a12"));
+        abrir_player_falso(&mut c, "s03-a12");
+        for _ in 0..3 {
+            quadro(&mut c, &ctx);
+        }
+        assert!(c.estado.erros.is_empty(), "{:?}", c.estado.erros);
+        assert!(c.app.cursos.player.is_some());
+        // Aula com vídeo e Exercício: o Player de Aula.
+        ir(&mut c, &ctx, &rota_da_aula("s03-a14"));
+        abrir_player_falso(&mut c, "s03-a14");
+        for _ in 0..3 {
+            quadro(&mut c, &ctx);
+        }
+        assert!(c.estado.erros.is_empty(), "{:?}", c.estado.erros);
+        // O Exercício da mesma Aula não recria o Player: leva-o ao trecho e abre o Exercício.
+        ir(&mut c, &ctx, &rota_do_exercicio());
+        assert!(c.app.cursos.player.is_some(), "o mesmo Player segue aberto");
+        assert_eq!(
+            c.app
+                .cursos
+                .aberto
+                .as_ref()
+                .map(|a| a.exercicio.id.as_str()),
+            Some("cinco-notas")
+        );
+        // Sair da Aula fecha o Player.
+        ir(&mut c, &ctx, ROTA_CURSOS);
+        assert!(c.app.cursos.player.is_none() && c.app.cursos.aberto.is_none());
     }
 }

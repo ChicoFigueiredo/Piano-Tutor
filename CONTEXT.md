@@ -34,6 +34,18 @@ _Evitar_: lição, desafio, atividade ("cada vídeo é um desafio" é jeito de f
 Biblioteca de partituras do aplicativo, com as de domínio público que vêm com ele e as importadas pelo aluno; ao importar, o Acervo guarda sua própria cópia do arquivo.
 _Evitar_: biblioteca, repositório, banco de partituras
 
+**Árvore do Curso**:
+Navegação de um Curso no menu lateral, abaixo da escolha do Curso: Seção › Aula › Exercício num Curso de tutor, Lição › Exercício no Curso de fábrica; mostra o que falta e o que foi concluído.
+_Evitar_: índice, sumário, treeview
+
+**Ficha do Curso**:
+Página de um Curso como um todo: autor, licença, selo de confiança, progresso e a pasta dos vídeos.
+_Evitar_: capa, página inicial do curso
+
+**Professor falante**:
+Voz sintética local que lê o Roteiro durante a prática; liga e desliga por Aula (ou Lição, no Curso de fábrica) e começa desligado quando a Aula tem o vídeo do próprio tutor.
+_Evitar_: narrador, TTS como nome de função
+
 **Pacote de Curso**:
 Arquivo plugável que abastece o aplicativo com um Curso de tutor (Lições, partituras, áudios, Alinhamentos, Roteiro) sem fazer parte dele; pode ser distribuído só com licença do autor.
 _Evitar_: plugin, conteúdo embutido, pacote local (o código que ele leva são os Roteiros de Aula)

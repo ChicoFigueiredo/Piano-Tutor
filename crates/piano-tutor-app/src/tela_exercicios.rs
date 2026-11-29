@@ -13,7 +13,7 @@ use crate::licoes::{Origem, Situacao};
 use crate::professor::Professor;
 use crate::ritmo::EstadoRitmo;
 use crate::som::ServicoSom;
-use crate::tela_cursos::{AcaoCursos, desenhar_chamada_de_fabrica, desenhar_professor};
+use crate::tela_cursos::{AcaoCursos, desenhar_chamada_de_fabrica, desenhar_legenda_do_professor};
 use crate::tela_espelho::desenhar_teclado_embutido;
 use crate::treino_andamento::{Momento, TreinoAndamento};
 use bancada_casca::egui::{
@@ -257,9 +257,7 @@ pub fn desenhar_tela(
             }
             desenhar_execucao(ui, e, ritmo, som);
             ui.add_space(4.0);
-            if let Some(a) = desenhar_professor(ui, professor) {
-                acoes.push(a);
-            }
+            desenhar_legenda_do_professor(ui, professor);
             let tem_chamada = e.exercicio().is_some_and(fabrica_tem_chamada);
             acoes.extend(desenhar_chamada_de_fabrica(ui, tem_chamada, chamada));
             ui.add_space(6.0);
