@@ -36,6 +36,7 @@ impl AppPianoTutor {
     /// Um passo por quadro dos Cursos, do professor e da Chamada e resposta.
     pub(super) fn atualizar_cursos(&mut self) {
         let agora_s = self.agora_s();
+        self.acompanhar_aula_vista();
         for ev in self.cursos.atualizar() {
             match ev {
                 EventoPratica::Passo(i) => {
@@ -281,13 +282,127 @@ impl AppPianoTutor {
     pub(super) fn item_cursos(&self) -> ItemNavegacao {
         let curso = self.cursos.curso_selecionado();
         let vazio = crate::cursos::ProgressoCurso::default();
+        let vistas_vazias = crate::aula_vista::AulasVistas::default();
         let progresso = self.cursos.progresso_de(&curso.id).unwrap_or(&vazio);
         arvore_curso::item_cursos(
             curso,
             progresso,
             self.cursos.usar_nao_revisado,
             &self.exercicios,
+            if self.aulas_vistas_curso.as_deref() == Some(curso.id.as_str()) {
+                &self.aulas_vistas
+            } else {
+                &vistas_vazias
+            },
         )
+    }
+
+    // --- Aula vista ---------------------------------------------------------------------------
+
+    /// O Curso e a Aula de uma rota de Aula de Curso de tutor (a Lição de fábrica não tem).
+    pub(super) fn aula_do_menu(&self, rota: &str) -> Option<(String, String)> {
+        match DestinoCurso::de_rota(rota)? {
+            DestinoCurso::Aula {
+                curso,
+                secao: Some(_),
+                licao,
+            } => Some((curso, licao)),
+            _ => None,
+        }
+    }
+
+    /// Lê do perfil a Aula vista do Curso, se o cache é de outro.
+    fn carregar_aulas_vistas(&mut self, curso: &str) {
+        if self.aulas_vistas_curso.as_deref() == Some(curso) {
+            return;
+        }
+        self.gravar_aulas_vistas();
+        self.aulas_vistas = crate::aula_vista::AulasVistas::de_texto(&ler_secao(
+            &self.banco,
+            &secoes::aulas_vistas(curso),
+        ));
+        self.aulas_vistas_curso = Some(curso.to_owned());
+    }
+
+    /// Grava o que está pendente da Aula vista.
+    pub(super) fn gravar_aulas_vistas(&mut self) {
+        if !self.aulas_vistas_sujas {
+            return;
+        }
+        self.aulas_vistas_sujas = false;
+        if let Some(curso) = self.aulas_vistas_curso.clone() {
+            self.gravar_secao(
+                &secoes::aulas_vistas(&curso),
+                &self.aulas_vistas.para_texto(),
+            );
+        }
+    }
+
+    /// A cada quadro: soma o tempo realmente tocado do vídeo da Aula aberta no Player. Busca,
+    /// pulo e pausa não contam. Grava ao pausar, ao sair da Aula e a cada 5 s tocando.
+    pub(super) fn acompanhar_aula_vista(&mut self) {
+        let curso = self.cursos.curso_selecionado().id.clone();
+        self.carregar_aulas_vistas(&curso);
+        let amostra = self.cursos.player.as_ref().and_then(|p| {
+            p.amostra_de_reproducao()
+                .map(|(pos, dur, tocando)| (p.licao_id.clone(), pos, dur, tocando))
+        });
+        let Some((licao, pos, duracao, tocando)) = amostra else {
+            self.cronometro_aula.zerar();
+            self.cronometro_chave = None;
+            self.gravar_aulas_vistas();
+            return;
+        };
+        let chave = (curso.clone(), licao.clone());
+        if self.cronometro_chave.as_ref() != Some(&chave) {
+            self.gravar_aulas_vistas();
+            self.cronometro_aula.zerar();
+            self.cronometro_chave = Some(chave);
+        }
+        let delta = self.cronometro_aula.passo(pos, tocando);
+        if self.aulas_vistas.acrescentar(&licao, delta, duracao) && delta > 0.0 {
+            self.aulas_vistas_sujas = true;
+        }
+        let agora = self.agora_s();
+        if self.aulas_vistas_sujas && (!tocando || agora - self.aulas_vistas_gravadas_em >= 5.0) {
+            self.aulas_vistas_gravadas_em = agora;
+            self.gravar_aulas_vistas();
+        }
+    }
+
+    /// Marca ou desmarca à mão e grava já.
+    pub(super) fn marcar_aula(
+        &mut self,
+        curso: &str,
+        licao: &str,
+        marca: crate::aula_vista::Marca,
+    ) {
+        self.carregar_aulas_vistas(curso);
+        if self.aulas_vistas.definir_marca(licao, Some(marca)) {
+            self.aulas_vistas_sujas = true;
+            self.gravar_aulas_vistas();
+        }
+    }
+
+    /// O menu de contexto de uma Aula no menu lateral.
+    pub(super) fn desenhar_menu_da_aula(&mut self, ui: &mut egui::Ui, rota: &str) {
+        let Some((curso, licao)) = self.aula_do_menu(rota) else {
+            return;
+        };
+        let marca = if self.aulas_vistas_curso.as_deref() == Some(curso.as_str()) {
+            self.aulas_vistas.marca(&licao)
+        } else {
+            None
+        };
+        for (acao, habilitada) in crate::aula_vista::acoes_do_menu(marca) {
+            if ui
+                .add_enabled(habilitada, egui::Button::new(acao.rotulo()))
+                .clicked()
+            {
+                self.marcar_aula(&curso, &licao, acao.marca());
+                ui.close();
+            }
+        }
     }
 
     /// Início › Curso › Seção › Aula › Exercício (Início › Curso › Lição › Exercício na fábrica).
@@ -1317,6 +1432,40 @@ estado = "aprovada"
     }
 
     #[test]
+    fn glifos_de_marca_na_fonte_da_janela_so_a_monoespacada_tem_alguns_e_nenhuma_tem_o_visto_simples()
+     {
+        // Fato medido (bancada-casca 390f773): a família proporcional, a do texto e da Árvore do
+        // Curso, não tem NENHUM destes; por isso a marca de concluído é o texto "[OK]". A
+        // monoespaçada tem ✅ ✔ ☑ (fonte de emoji do egui), nunca ✓. Se uma troca de fonte mudar
+        // isto, o teste avisa antes de uma marca virar quadradinho na tela.
+        let (mut c, _d, _m) = casca_com(bancada(false));
+        let ctx = Context::default();
+        quadro(&mut c, &ctx);
+        quadro(&mut c, &ctx);
+        let tem = |familia: egui::FontFamily, ch: char| {
+            ctx.fonts_mut(|f| f.has_glyph(&egui::FontId::new(14.0, familia), ch))
+        };
+        for (ch, mono) in [
+            ('\u{2705}', true),
+            ('\u{2713}', false),
+            ('\u{2714}', true),
+            ('\u{2611}', true),
+        ] {
+            assert!(
+                !tem(egui::FontFamily::Proportional, ch),
+                "U+{:04X} proporcional",
+                ch as u32
+            );
+            assert_eq!(
+                tem(egui::FontFamily::Monospace, ch),
+                mono,
+                "U+{:04X} mono",
+                ch as u32
+            );
+        }
+    }
+
+    #[test]
     fn navegacao_tem_o_item_cursos_antes_de_exercicios_e_a_acao_do_ribbon_abre_a_rota() {
         let app = AppPianoTutor::novo();
         let grupos = app.navegacao();
@@ -1417,6 +1566,44 @@ estado = "aprovada"
             .iter()
             .find(|i| i.rota.como_texto() == ROTA_CURSOS)
             .expect("item Cursos")
+    }
+
+    #[test]
+    fn menu_de_contexto_so_nas_aulas_de_tutor_e_marcar_grava_no_perfil() {
+        use crate::aula_vista::{AulasVistas, Marca};
+        let mut b = bancada(true);
+        b.app.cursos.selecionar(1);
+        let aula = rota_da_aula("s03-a12");
+        assert!(b.app.item_tem_menu_de_contexto(&Rota::nova(aula.clone())));
+        for nao in [
+            ROTA_CURSOS.to_owned(),
+            "cursos:teste.sintetico:s03".to_owned(),
+            rota_do_exercicio(),
+            "cursos:fabrica:primeiros-passos".to_owned(),
+            ROTA_EXERCICIOS.to_owned(),
+        ] {
+            assert!(
+                !b.app.item_tem_menu_de_contexto(&Rota::nova(nao.clone())),
+                "{nao}"
+            );
+        }
+        b.app.marcar_aula(ID_CURSO, "s03-a12", Marca::Marcada);
+        let salvo =
+            AulasVistas::de_texto(&ler_secao(&b.app.banco, &secoes::aulas_vistas(ID_CURSO)));
+        assert_eq!(salvo.marca("s03-a12"), Some(Marca::Marcada));
+        let g = b.app.navegacao();
+        assert!(
+            cursos_do_menu(&g).filhos[0].filhos[0]
+                .rotulo
+                .starts_with("✅ Aula 12")
+        );
+        b.app.marcar_aula(ID_CURSO, "s03-a12", Marca::Desmarcada);
+        let g = b.app.navegacao();
+        assert!(
+            !cursos_do_menu(&g).filhos[0].filhos[0]
+                .rotulo
+                .starts_with("✅")
+        );
     }
 
     #[test]
@@ -1723,5 +1910,157 @@ estado = "aprovada"
         // Sair da Aula fecha o Player.
         ir(&mut c, &ctx, ROTA_CURSOS);
         assert!(c.app.cursos.player.is_none() && c.app.cursos.aberto.is_none());
+    }
+
+    /// Pasta de vídeos com o arquivo da Aula 14 (e nenhum da Aula 12).
+    fn pasta_com_a_aula_14(c: &mut Casca<AppPianoTutor>) -> tempfile::TempDir {
+        let videos = tempfile::tempdir().expect("videos");
+        std::fs::write(videos.path().join("14 - Cinco notas.mp4"), b"video").expect("grava");
+        c.app
+            .cursos
+            .definir_pasta_de_videos(&videos.path().display().to_string());
+        videos
+    }
+
+    fn vivos(ex: &ExecutorFalso) -> usize {
+        ex.vivos().into_iter().filter(|v| *v).count()
+    }
+
+    #[test]
+    fn trocar_de_aula_ou_sair_dela_para_o_video_da_anterior_e_nunca_ha_dois_vivos() {
+        let b = bancada(true);
+        let ex = b.mpv.clone();
+        let (mut c, _d, _m) = casca_com(b);
+        let ctx = Context::default();
+        ir(&mut c, &ctx, &rota_da_aula("s03-a12")); // escolhe o Curso; ainda sem a pasta
+        let _videos = pasta_com_a_aula_14(&mut c);
+
+        // Aula 14: o vídeo abre (aqui no mpv externo; o embutido não existe nos testes).
+        ir(&mut c, &ctx, &rota_da_aula("s03-a14"));
+        assert_eq!(
+            vivos(&ex),
+            1,
+            "o vídeo da Aula 14 toca: {:?}",
+            c.app.cursos.aviso_video
+        );
+        // O Exercício da mesma Aula só reposiciona: não abre outro vídeo.
+        ir(&mut c, &ctx, &rota_do_exercicio());
+        assert_eq!(ex.comandos().len(), 1, "reposicionar não reabre o vídeo");
+        assert_eq!(vivos(&ex), 1);
+
+        // Aula 12: o arquivo não existe. O aviso aparece e o vídeo da 14 PARA.
+        ir(&mut c, &ctx, &rota_da_aula("s03-a12"));
+        let aviso = c.app.cursos.aviso_video.clone().expect("aviso");
+        assert!(aviso.erro && aviso.texto.contains("12 - Para assistir.mp4"));
+        assert_eq!(vivos(&ex), 0, "sem o arquivo, nada fica tocando");
+
+        // De volta à 14 e dela para a Ficha do Curso: sair da Aula para o vídeo.
+        ir(&mut c, &ctx, &rota_da_aula("s03-a14"));
+        assert_eq!(vivos(&ex), 1);
+        ir(&mut c, &ctx, ROTA_CURSOS);
+        assert_eq!(vivos(&ex), 0, "a Ficha não tem vídeo");
+
+        // E trocar pela árvore de uma Aula com vídeo para outra: no máximo um vivo.
+        ir(&mut c, &ctx, &rota_da_aula("s03-a14"));
+        std::fs::write(
+            std::path::Path::new(&c.app.cursos.pasta_de_videos().expect("pasta"))
+                .join("12 - Para assistir.mp4"),
+            b"video",
+        )
+        .expect("grava");
+        ir(&mut c, &ctx, &rota_da_aula("s03-a12"));
+        assert_eq!(vivos(&ex), 1, "só o da Aula 12");
+    }
+
+    #[test]
+    fn abrir_o_player_de_uma_aula_sem_arquivo_encerra_o_que_tocava_e_o_video_nao_morre_sozinho() {
+        use crate::tela_player_aula::{EstadoPlayer, abrir_player};
+        let b = bancada(true);
+        let ex = b.mpv.clone();
+        let (mut c, _d, _m) = casca_com(b);
+        let ctx = Context::default();
+        ir(&mut c, &ctx, &rota_da_aula("s03-a12"));
+        let _videos = pasta_com_a_aula_14(&mut c);
+        // Um Player aberto e o mpv externo da Aula 14 vivos (como depois de "Ver vídeo").
+        let trechos = c.app.cursos.trechos_da_licao("s03-a14");
+        c.app.cursos.player = Some(EstadoPlayer::abrir(
+            "s03-a14",
+            std::path::PathBuf::from("14 - Cinco notas.mp4"),
+            0.0,
+            trechos,
+        ));
+        c.app.cursos.ver_video("s03-a14", None);
+        assert_eq!(vivos(&ex), 1);
+        // O Player pedido é de uma Aula cujo arquivo não existe: "Não achei o vídeo".
+        abrir_player(&mut c.app.cursos, "s03-a12", None);
+        let aviso = c.app.cursos.aviso_video.clone().expect("aviso");
+        assert!(
+            aviso.erro && aviso.texto.contains("Não achei o vídeo"),
+            "{aviso:?}"
+        );
+        assert!(
+            c.app.cursos.player.is_none(),
+            "o Player da outra Aula acabou"
+        );
+        assert_eq!(vivos(&ex), 0, "nenhum vídeo segue tocando");
+
+        // O Player abre o Exercício do trecho em que está: isso não derruba o vídeo dele.
+        ir(&mut c, &ctx, &rota_da_aula("s03-a14"));
+        assert_eq!(vivos(&ex), 1, "{:?}", c.app.cursos.aviso_video);
+        for _ in 0..5 {
+            quadro(&mut c, &ctx);
+        }
+        assert!(c.app.cursos.aberto.is_some() || c.app.cursos.player.is_some());
+        assert_eq!(vivos(&ex), 1);
+        assert_eq!(
+            ex.comandos().len(),
+            2,
+            "um por abertura, nenhuma reabertura"
+        );
+    }
+
+    #[test]
+    fn as_escolhas_de_tela_voltam_na_proxima_execucao_na_mesma_pasta_de_dados() {
+        use crate::preferencias::PreferenciasPartitura;
+        use crate::tela_player_aula::OpcoesPlayer;
+        let mut b = bancada(true);
+        // Zoom do espelho (Teclado), Curso escolhido, velocidade e tamanho do Player, partitura.
+        b.app.espelho.definir_zoom(1.5);
+        b.app.cursos.selecionar(1);
+        let curso = b.app.cursos.curso_selecionado().id.clone();
+        b.app.cursos.opcoes_player = OpcoesPlayer {
+            velocidade: 0.75,
+            fracao_video: 0.6,
+            altura_topo: 240.0,
+            video_a_direita: true,
+            ..OpcoesPlayer::default()
+        };
+        let partitura = PreferenciasPartitura {
+            zoom: 1.5,
+            ..PreferenciasPartitura::default()
+        };
+        b.app
+            .gravar_secao(secoes::PARTITURA, &partitura.para_texto());
+        b.app.gravar_retratos();
+
+        let dados = b.app.pasta_dados.clone().expect("dados");
+        let novo = AppPianoTutor::com_dispositivos(Dispositivos {
+            fonte_midi: Box::new(FonteFalsa::nova(Vec::<String>::new())),
+            relogio: Arc::new(RelogioManual::novo()),
+            som: servico_pronto(Arc::new(RelogioManual::novo())).0,
+            pasta_sessoes: Some(dados.join("sessoes")),
+            baixador_sf2: None,
+        });
+        assert!((novo.espelho.zoom() - 1.5).abs() < 1e-6, "zoom do espelho");
+        assert_eq!(novo.cursos.curso_selecionado().id, curso, "Curso escolhido");
+        let o = novo.cursos.opcoes_player;
+        assert!((o.velocidade - 0.75).abs() < 1e-9, "velocidade do Player");
+        assert!((o.fracao_video - 0.6).abs() < 1e-6, "tamanho do vídeo");
+        assert!((o.altura_topo - 240.0).abs() < 1e-3, "altura do topo");
+        assert!(o.video_a_direita, "vídeo à direita");
+        assert!(
+            (novo.partitura.zoom - 1.5).abs() < 1e-6,
+            "zoom da partitura"
+        );
     }
 }

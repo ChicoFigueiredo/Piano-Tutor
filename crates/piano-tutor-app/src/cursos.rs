@@ -476,40 +476,80 @@ pub fn gravar_pasta_de_videos(dados: &Path, curso: &str, pasta: &Path) -> Result
     fs::write(&arq, format!("{}\n", pasta.display())).map_err(|e| format!("{}: {e}", arq.display()))
 }
 
-/// Acha o vídeo `nome` na pasta do aluno: o nome exato, ou sem diferença de maiúsculas, na
-/// pasta ou numa subpasta direta (os vídeos costumam ficar uma pasta por Seção).
+/// Chave para comparar nomes de arquivo: minúsculas, sem acentos e sem espaços nas pontas. Faz
+/// "Introdução" (NFC) e "Introdução" (NFD, como o macOS e alguns zips gravam) serem o mesmo nome.
+fn chave_de_nome(nome: &str) -> String {
+    nome.trim()
+        .chars()
+        .filter(|c| !('\u{0300}'..='\u{036f}').contains(c))
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            outro => outro,
+        })
+        .collect()
+}
+
+/// Quantos níveis de subpasta `achar_video` percorre (Curso › Seção › arquivo costuma dar 2).
+const NIVEIS_DE_PASTA_DOS_VIDEOS: usize = 3;
+/// Teto de pastas olhadas, para uma pasta indicada por engano (a pasta pessoal) não travar.
+const PASTAS_DOS_VIDEOS_OLHADAS_NO_MAXIMO: usize = 400;
+
+/// Acha o vídeo `nome` na pasta do aluno: o nome exato, ou sem diferença de maiúsculas, acentos
+/// (nem da forma de gravá-los) e espaços nas pontas, na pasta ou em subpastas (os vídeos costumam
+/// ficar uma pasta por Seção). O nome exato vence na pasta onde estiver.
 pub fn achar_video(pasta: &Path, nome: &str) -> Option<PathBuf> {
-    if nome.is_empty() || nome.contains(['/', '\\']) || nome == "." || nome == ".." {
+    if nome.trim().is_empty() || nome.contains(['/', '\\']) || nome == "." || nome == ".." {
         return None;
     }
     // Pelo nome listado na pasta, não por `join(nome).is_file()`: no macOS (APFS sem distinção
     // de maiúsculas) este acharia `A.MP4` e devolveria um caminho com a grafia pedida, não a do disco.
-    let minusculo = nome.to_lowercase();
-    let procurar = |dir: &Path| -> Option<PathBuf> {
-        let entradas: Vec<fs::DirEntry> = fs::read_dir(dir).ok()?.filter_map(Result::ok).collect();
-        let exato = entradas
+    let chave = chave_de_nome(nome);
+    let procurar = |entradas: &[fs::DirEntry]| -> Option<PathBuf> {
+        let arquivo = |e: &&fs::DirEntry| e.path().is_file();
+        entradas
             .iter()
-            .find(|e| e.file_name().to_string_lossy() == nome && e.path().is_file());
-        exato
+            .filter(arquivo)
+            .find(|e| e.file_name().to_string_lossy() == nome)
             .or_else(|| {
-                entradas.iter().find(|e| {
-                    e.file_name().to_string_lossy().to_lowercase() == minusculo
-                        && e.path().is_file()
-                })
+                entradas
+                    .iter()
+                    .filter(arquivo)
+                    .find(|e| chave_de_nome(&e.file_name().to_string_lossy()) == chave)
             })
             .map(fs::DirEntry::path)
     };
-    if let Some(p) = procurar(pasta) {
-        return Some(p);
+    // Largura primeiro: o arquivo mais perto da pasta indicada ganha.
+    let mut fila = std::collections::VecDeque::from([(pasta.to_path_buf(), 0usize)]);
+    let mut olhadas = 0;
+    while let Some((dir, nivel)) = fila.pop_front() {
+        olhadas += 1;
+        if olhadas > PASTAS_DOS_VIDEOS_OLHADAS_NO_MAXIMO {
+            break;
+        }
+        let mut entradas: Vec<fs::DirEntry> =
+            fs::read_dir(&dir).ok()?.filter_map(Result::ok).collect();
+        entradas.sort_by_key(fs::DirEntry::file_name);
+        if let Some(p) = procurar(&entradas) {
+            return Some(p);
+        }
+        if nivel < NIVEIS_DE_PASTA_DOS_VIDEOS {
+            fila.extend(
+                entradas
+                    .iter()
+                    .map(fs::DirEntry::path)
+                    .filter(|p| p.is_dir())
+                    .map(|p| (p, nivel + 1)),
+            );
+        }
     }
-    let mut subpastas: Vec<PathBuf> = fs::read_dir(pasta)
-        .ok()?
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .collect();
-    subpastas.sort();
-    subpastas.iter().take(64).find_map(|d| procurar(d))
+    None
 }
 
 /// Resultado da conferência do arquivo de vídeo.
@@ -1177,7 +1217,9 @@ impl EstadoCursos {
             });
         match r {
             Ok(a) => {
-                self.midia.parar_tudo();
+                // Só o áudio do professor acaba: o vídeo da Aula (o mpv externo do "Ver vídeo")
+                // segue, porque o Player abre o Exercício do trecho em que o vídeo está.
+                self.midia.parar_audio();
                 self.cursor_audio = None;
                 self.observador = ObservadorPratica::com_fronteiras(fronteiras_de_frase(
                     a.roteiro.as_ref(),
@@ -1560,13 +1602,20 @@ impl EstadoCursos {
         eventos
     }
 
-    /// Ao sair da tela: nenhum mpv fica vivo e a partitura para.
-    pub fn ao_sair_da_tela(&mut self) {
-        self.midia.parar_tudo();
-        // O vídeo embutido não continua tocando fora da tela.
+    /// Encerra tudo o que toca vídeo ou áudio de Aula: o Player embutido (a libmpv é destruída ao
+    /// largar o `EstadoPlayer`), o mpv externo do "Ver vídeo" e o áudio do professor. É o único
+    /// jeito de sair de uma Aula: assim nunca há dois tocadores vivos.
+    pub fn encerrar_tocadores(&mut self) {
         self.player = None;
+        self.midia.parar_tudo();
         self.notas_do_aluno.clear();
         self.cursor_audio = None;
+    }
+
+    /// Ao sair da tela: nenhum mpv fica vivo e a partitura para.
+    pub fn ao_sair_da_tela(&mut self) {
+        // O vídeo embutido não continua tocando fora da tela.
+        self.encerrar_tocadores();
         self.verificacao = None;
     }
 
@@ -2637,5 +2686,30 @@ estado = "aprovada"
         fs::write(t.path().join("a.mp4"), b"x").expect("grava");
         assert_eq!(achar_video(t.path(), "a.mp4"), Some(t.path().join("a.mp4")));
         assert_eq!(achar_video(t.path(), "A.MP4"), Some(t.path().join("a.mp4")));
+    }
+
+    #[test]
+    fn achar_video_aceita_acento_decomposto_espacos_nas_pontas_e_subpastas_mais_fundas() {
+        let t = tempfile::tempdir().expect("tmp");
+        // No disco o nome está decomposto (NFD: "o" + til combinante); o Curso diz "Introdução".
+        let no_disco = "03 - Introduc\u{0327}a\u{0303}o.mp4";
+        let fundo = t.path().join("Curso").join("Seção 3");
+        fs::create_dir_all(&fundo).expect("subpastas");
+        fs::write(fundo.join(no_disco), b"x").expect("grava");
+        assert_eq!(
+            achar_video(t.path(), "03 - Introdução.mp4"),
+            Some(fundo.join(no_disco))
+        );
+        assert_eq!(
+            achar_video(t.path(), " 03 - INTRODUÇÃO.MP4 "),
+            Some(fundo.join(no_disco))
+        );
+        assert_eq!(achar_video(t.path(), "04 - Outra.mp4"), None);
+        // O exato, perto da pasta, vence o parecido, fundo.
+        fs::write(t.path().join("03 - Introdução.mp4"), b"y").expect("grava");
+        assert_eq!(
+            achar_video(t.path(), "03 - Introdução.mp4"),
+            Some(t.path().join("03 - Introdução.mp4"))
+        );
     }
 }

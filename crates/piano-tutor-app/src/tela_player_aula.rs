@@ -327,7 +327,7 @@ impl EstadoPlayer {
     }
 
     pub fn abrir(licao_id: &str, arquivo: PathBuf, inicio_s: f64, trechos: Vec<Trecho>) -> Self {
-        let (video, erro_video) = match VideoEmbutido::carregar() {
+        let (video, erro_video) = match carregar_video() {
             Ok(mut v) => match v.abrir(&arquivo, inicio_s) {
                 Ok(()) => (Some(v), None),
                 Err(e) => (None, Some(e)),
@@ -377,6 +377,13 @@ impl EstadoPlayer {
             .as_ref()
             .and_then(VideoEmbutido::posicao_s)
             .unwrap_or(0.0)
+    }
+
+    /// Posição, duração e se está tocando, para somar o tempo assistido (Aula vista). `None`
+    /// sem vídeo embutido ou sem duração conhecida.
+    pub fn amostra_de_reproducao(&self) -> Option<(f64, f64, bool)> {
+        let v = self.video.as_ref()?;
+        Some((v.posicao_s()?, v.duracao_s()?, !v.pausado()))
     }
 
     fn pausado(&self) -> bool {
@@ -502,9 +509,21 @@ impl EstadoPlayer {
     }
 }
 
+/// Cria o player embutido. Nos testes a libmpv nunca é carregada (o resultado não dependeria da
+/// máquina): o Player cai no "Ver vídeo" externo, que os testes enxergam pelo executor falso.
+fn carregar_video() -> Result<VideoEmbutido, String> {
+    #[cfg(test)]
+    return Err("libmpv desligada nos testes".to_owned());
+    #[cfg(not(test))]
+    VideoEmbutido::carregar()
+}
+
 /// Abre o Player de Aula da Lição `licao_id`, no trecho do Exercício `exercicio_id` (ou no
 /// começo da Aula). Se o vídeo não abrir embutido, cai no mpv externo.
 pub fn abrir_player(e: &mut EstadoCursos, licao_id: &str, exercicio_id: Option<&str>) {
+    // Um tocador só: o da Aula anterior (embutido ou o mpv externo) acaba ANTES de o novo
+    // existir, também quando o novo não abre ("Não achei o vídeo…").
+    e.encerrar_tocadores();
     let arquivo = match e.resolver_video(licao_id) {
         Ok(a) => a,
         Err(m) => {
@@ -556,8 +575,7 @@ pub fn abrir_player(e: &mut EstadoCursos, licao_id: &str, exercicio_id: Option<&
 }
 
 pub fn fechar_player(e: &mut EstadoCursos) {
-    e.player = None;
-    e.notas_do_aluno.clear();
+    e.encerrar_tocadores();
 }
 
 /// Os atalhos do player (antes de a partitura ver o Espaço).
