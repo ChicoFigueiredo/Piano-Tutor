@@ -139,6 +139,20 @@ impl Professor {
         self.gravar_preferencias();
     }
 
+    /// Aplica o "Professor fala" da Aula aberta **sem gravar** no arquivo do professor: quem
+    /// guarda a escolha é o perfil, por Aula ([`crate::professor_por_aula`]). Desligado, corta a
+    /// fala em curso.
+    pub fn aplicar_ligado(&mut self, ligado: bool) {
+        if self.ligado == ligado {
+            return;
+        }
+        self.ligado = ligado;
+        if !ligado {
+            self.parar();
+            self.legenda = None;
+        }
+    }
+
     /// "Usar conteúdo não revisado": o professor também diz as falas `hipotese` e `em_revisao`
     /// (nunca as `rejeitada`). Padrão: ligado.
     pub fn usar_nao_revisado(&self) -> bool {
@@ -766,5 +780,19 @@ estado = "rejeitada"
             "a fila foi descartada"
         );
         assert!(p.com_voz());
+    }
+
+    #[test]
+    fn aplicar_ligado_muda_o_professor_sem_gravar_no_arquivo() {
+        let pasta = tempfile::tempdir().expect("pasta");
+        let mut p = Professor::novo(Box::new(VozFalsa::nova()), Some(pasta.path()));
+        p.aplicar_ligado(false);
+        assert!(!p.ligado());
+        assert!(
+            !pasta.path().join(ARQUIVO_PREFERENCIAS_PROFESSOR).exists(),
+            "a escolha por Aula vai para o perfil, não para este arquivo"
+        );
+        p.aplicar_ligado(true);
+        assert!(p.ligado());
     }
 }
