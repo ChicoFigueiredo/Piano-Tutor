@@ -35,7 +35,7 @@ Biblioteca de partituras do aplicativo, com as de domínio público que vêm com
 _Evitar_: biblioteca, repositório, banco de partituras
 
 **Árvore do Curso**:
-Navegação de um Curso no menu lateral, abaixo da escolha do Curso: Seção › Aula › Exercício num Curso de tutor, Lição › Exercício no Curso de fábrica; mostra o que falta e o que foi concluído.
+Navegação de um Curso no menu lateral: fica abaixo do item Cursos, depois da escolha do Curso, com Seção › Aula › Exercício num Curso de tutor, Lição › Exercício no Curso de fábrica; mostra o que falta e o que foi concluído.
 _Evitar_: índice, sumário, treeview
 
 **Ficha do Curso**:

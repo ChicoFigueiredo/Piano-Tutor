@@ -1250,6 +1250,7 @@ impl AppCasca for AppPianoTutor {
                     ItemNavegacao::novo(ROTA_MONITOR, "Monitor MIDI", "midi"),
                     ItemNavegacao::novo(ROTA_CALIBRACAO, "Calibrar teclado", "calibrar"),
                     ItemNavegacao::novo(ROTA_TECLADO, "Teclado", "teclado"),
+                    self.item_cursos(),
                     ItemNavegacao::novo(ROTA_EXERCICIOS, "Exercícios", "exercicios"),
                     ItemNavegacao::novo(ROTA_ACORDES, "Acordes e escalas", "acordes"),
                     ItemNavegacao::novo(ROTA_RITMOS, "Ritmos", "ritmos"),
@@ -1259,7 +1260,6 @@ impl AppCasca for AppPianoTutor {
                     ItemNavegacao::novo(ROTA_SOBRE, "Sobre", "sobre"),
                 ],
             ),
-            self.grupo_cursos(),
             GrupoNavegacao::novo(
                 "Tutor",
                 vec![ItemNavegacao::novo(
