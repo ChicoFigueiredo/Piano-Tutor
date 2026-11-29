@@ -379,6 +379,13 @@ impl EstadoPlayer {
             .unwrap_or(0.0)
     }
 
+    /// Posição, duração e se está tocando, para somar o tempo assistido (Aula vista). `None`
+    /// sem vídeo embutido ou sem duração conhecida.
+    pub fn amostra_de_reproducao(&self) -> Option<(f64, f64, bool)> {
+        let v = self.video.as_ref()?;
+        Some((v.posicao_s()?, v.duracao_s()?, !v.pausado()))
+    }
+
     fn pausado(&self) -> bool {
         self.video.as_ref().is_none_or(VideoEmbutido::pausado)
     }

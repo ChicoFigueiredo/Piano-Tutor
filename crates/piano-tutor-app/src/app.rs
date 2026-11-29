@@ -200,6 +200,15 @@ pub struct AppPianoTutor {
     rota_completa: String,
     /// Curso e Aula (ou Lição) cujo "Professor fala" foi aplicado por último.
     aula_do_professor: Option<(String, String)>,
+    /// Aula vista do Curso escolhido (cache do perfil) e o Curso a que ela pertence.
+    aulas_vistas: crate::aula_vista::AulasVistas,
+    aulas_vistas_curso: Option<String>,
+    /// Quanto do vídeo da Aula aberta já foi assistido, amostra a amostra.
+    cronometro_aula: crate::aula_vista::Cronometro,
+    cronometro_chave: Option<(String, String)>,
+    /// Há tempo assistido ainda não gravado, e o relógio da última gravação.
+    aulas_vistas_sujas: bool,
+    aulas_vistas_gravadas_em: f64,
     relogio: Arc<dyn Relogio>,
     ultimo_quadro: Option<u64>,
     aviso_instalado: bool,
@@ -317,6 +326,12 @@ impl AppPianoTutor {
             rota_atual: String::new(),
             rota_completa: String::new(),
             aula_do_professor: None,
+            aulas_vistas: crate::aula_vista::AulasVistas::default(),
+            aulas_vistas_curso: None,
+            cronometro_aula: crate::aula_vista::Cronometro::default(),
+            cronometro_chave: None,
+            aulas_vistas_sujas: false,
+            aulas_vistas_gravadas_em: 0.0,
             relogio: d.relogio,
             ultimo_quadro: None,
             aviso_instalado: false,
@@ -363,6 +378,9 @@ impl AppPianoTutor {
         self.retratos_gravados.clear();
         // O "Professor fala" por Aula é do perfil: a Aula aberta o lê de novo.
         self.aula_do_professor = None;
+        // A Aula vista também é do perfil: o cache do Curso é lido de novo.
+        self.aulas_vistas_curso = None;
+        self.aulas_vistas_sujas = false;
         for secao in s::TODAS {
             let t = ler_secao(&self.banco, secao);
             match secao {
@@ -579,6 +597,7 @@ impl AppPianoTutor {
     /// Ativa um perfil e aplica tudo o que ele guarda (som, exibição, partitura); devolve o
     /// tema do perfil, se houver, para a casca trocar.
     pub fn trocar_perfil(&mut self, id: i64) -> Vec<Pedido> {
+        self.gravar_aulas_vistas();
         if let Err(e) = self.banco.ativar(id) {
             self.aviso_perfil = Some((Tom::Perigo, e));
             return Vec::new();
@@ -1216,6 +1235,8 @@ pub fn config() -> ConfigCasca {
     config.icones = crate::icones::familia();
     // Bravura (SMuFL, OFL-1.1): o dedilhado da partitura usa seus glifos (ADR-0018, ticket 19).
     config.definicoes_de_fontes = Some(crate::partitura_visual::bravura::fontes_com_bravura());
+    // Tamanho e posição da janela voltam como o aluno deixou.
+    config.lembrar_janela = true;
     config.icone_janela = Some(crate::icones::icone_janela());
     config.id_app = Some("piano-tutor".to_owned());
     // O menu em Submenus cabe a Árvore do Curso; o usuário troca pelas Ações do menu (Exibir).
@@ -1324,6 +1345,14 @@ impl AppCasca for AppPianoTutor {
 
     /// À direita da trilha: os controles da Aula aberta ("Professor fala"), só nas rotas de
     /// Aula e Exercício.
+    fn item_tem_menu_de_contexto(&self, rota: &Rota) -> bool {
+        self.aula_do_menu(rota.como_texto()).is_some()
+    }
+
+    fn menu_de_contexto_do_item(&mut self, ui: &mut egui::Ui, rota: &Rota) {
+        self.desenhar_menu_da_aula(ui, rota.como_texto());
+    }
+
     fn desenhar_controles_da_trilha(&mut self, ui: &mut egui::Ui, rota: &Rota, _local: Local) {
         if rota_tem_controles_da_aula(rota.como_texto()) {
             self.desenhar_controles_da_aula(ui);
@@ -2458,6 +2487,37 @@ mod testes {
             .filter(|ch| !ctx.fonts_mut(|f| f.has_glyph(&fonte, *ch)))
             .collect();
         assert!(faltam.is_empty(), "glifos ausentes: {faltam:?}");
+    }
+
+    /// `Fonts::has_glyph` dá falso negativo para o que mora na mesma fonte do caractere de
+    /// reposição (a de emojis do egui tem o `◻`), então a cobertura se confere pelo desenho: o
+    /// glifo do caractere tem de ser diferente do de um caractere que nenhuma fonte tem.
+    #[test]
+    fn a_casca_lembra_o_tamanho_e_a_posicao_da_janela() {
+        assert!(config().lembrar_janela);
+    }
+
+    #[test]
+    fn as_fontes_da_janela_desenham_o_check_verde_da_aula_vista() {
+        let mut c = casca();
+        let ctx = Context::default();
+        quadro(&mut c, &ctx, Vec::new(), Modifiers::NONE);
+        quadro(&mut c, &ctx, Vec::new(), Modifiers::NONE);
+        for familia in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            let fonte = egui::FontId::new(14.0, familia.clone());
+            let caixa = |ch: char| {
+                let g = ctx.fonts_mut(|f| {
+                    f.layout_no_wrap(ch.to_string(), fonte.clone(), egui::Color32::WHITE)
+                });
+                let gl = &g.rows[0].glyphs[0];
+                (gl.uv_rect.min, gl.uv_rect.max, gl.advance_width.to_bits())
+            };
+            assert_ne!(
+                caixa('\u{2705}'),
+                caixa('\u{FFFF}'),
+                "o ✅ cai no glifo de reposição na família {familia:?}"
+            );
+        }
     }
 
     #[test]

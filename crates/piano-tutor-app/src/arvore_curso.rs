@@ -27,6 +27,7 @@
 //! Seção não leva a própria: o menu mostra a soma dos filhos quando ela está fechada, e a soma do
 //! item "Cursos" fechado não conta nada duas vezes (regra do README da casca).
 
+use crate::aula_vista::{AulasVistas, rotulo_com_marca, secao_vista};
 use crate::cursos::{CursoListado, ID_FABRICA, LicaoNaArvore, ProgressoCurso, SecaoNaArvore, Selo};
 use crate::estado::{ROTA_CURSOS, ROTA_EXERCICIOS};
 use crate::exercicios::EstadoExercicios;
@@ -322,6 +323,7 @@ fn item_da_aula(
     l: &LicaoNaArvore,
     progresso: &ProgressoCurso,
     permitir: bool,
+    vistas: &AulasVistas,
 ) -> ItemNavegacao {
     let destino = DestinoCurso::Aula {
         curso: curso.to_owned(),
@@ -343,12 +345,15 @@ fn item_da_aula(
             )
         })
         .collect();
+    let faltam = faltam_na_aula(l, progresso, permitir);
     let mut aula = item(
         &destino,
-        format!("Aula {}: {}", l.numero, l.titulo),
+        rotulo_com_marca(
+            format!("Aula {}: {}", l.numero, l.titulo),
+            vistas.aula_vista(&l.id, faltam),
+        ),
         "tocar",
     );
-    let faltam = faltam_na_aula(l, progresso, permitir);
     if faltam > 0 {
         aula = aula.contagem(faltam as u64);
     }
@@ -360,20 +365,26 @@ fn item_da_secao(
     s: &SecaoNaArvore,
     progresso: &ProgressoCurso,
     permitir: bool,
+    vistas: &AulasVistas,
 ) -> ItemNavegacao {
     let destino = DestinoCurso::Secao {
         curso: curso.to_owned(),
         secao: s.id.clone(),
     };
+    let vista = secao_vista(
+        s.licoes
+            .iter()
+            .map(|l| vistas.aula_vista(&l.id, faltam_na_aula(l, progresso, permitir))),
+    );
     item(
         &destino,
-        format!("Seção {}: {}", s.numero, s.titulo),
+        rotulo_com_marca(format!("Seção {}: {}", s.numero, s.titulo), vista),
         "abrir",
     )
     .filhos(
         s.licoes
             .iter()
-            .map(|l| item_da_aula(curso, &s.id, l, progresso, permitir))
+            .map(|l| item_da_aula(curso, &s.id, l, progresso, permitir, vistas))
             .collect(),
     )
 }
@@ -459,6 +470,7 @@ pub fn item_cursos(
     progresso: &ProgressoCurso,
     permitir_nao_revisado: bool,
     fabrica: &EstadoExercicios,
+    vistas: &AulasVistas,
 ) -> ItemNavegacao {
     let filhos = if curso.e_fabrica() {
         itens_da_fabrica(fabrica)
@@ -466,7 +478,7 @@ pub fn item_cursos(
         curso
             .arvore
             .iter()
-            .map(|s| item_da_secao(&curso.id, s, progresso, permitir_nao_revisado))
+            .map(|s| item_da_secao(&curso.id, s, progresso, permitir_nao_revisado, vistas))
             .collect()
     };
     ItemNavegacao::novo(ROTA_FICHA, "Cursos", "exercicios")
@@ -906,7 +918,13 @@ mod testes {
     #[test]
     fn arvore_de_tutor_tem_tres_niveis_com_rota_propria() {
         let (_d, c) = curso_sintetico();
-        let g = item_cursos(&c, &ProgressoCurso::default(), true, &fabrica());
+        let g = item_cursos(
+            &c,
+            &ProgressoCurso::default(),
+            true,
+            &fabrica(),
+            &AulasVistas::default(),
+        );
         assert_eq!(g.rotulo, "Cursos");
         assert_eq!(g.id.as_deref(), Some(ROTA_FICHA));
         assert_eq!(g.topo.as_deref(), Some(ID_TOPO_SELETOR));
@@ -935,7 +953,15 @@ mod testes {
     #[test]
     fn rotas_e_ids_sao_unicos_e_estaveis_entre_montagens() {
         let (_d, c) = curso_sintetico();
-        let monta = || item_cursos(&c, &ProgressoCurso::default(), true, &fabrica());
+        let monta = || {
+            item_cursos(
+                &c,
+                &ProgressoCurso::default(),
+                true,
+                &fabrica(),
+                &AulasVistas::default(),
+            )
+        };
         let (a, b) = (monta(), monta());
         assert_eq!(a, b);
         let mut vistas = std::collections::HashSet::new();
@@ -950,11 +976,60 @@ mod testes {
     }
 
     #[test]
+    fn aula_e_secao_vistas_ganham_o_check_na_frente() {
+        use crate::aula_vista::Marca;
+        let (_d, c) = curso_sintetico();
+        let mut p = ProgressoCurso::default();
+        let mut v = AulasVistas::default();
+        let rotulos_da = |p: &ProgressoCurso, v: &AulasVistas| {
+            let g = item_cursos(&c, p, false, &fabrica(), v);
+            let s = &g.filhos[0];
+            (
+                s.rotulo.clone(),
+                s.filhos[0].rotulo.clone(),
+                s.filhos[1].rotulo.clone(),
+            )
+        };
+        let (secao, a12, a14) = rotulos_da(&p, &v);
+        assert_eq!(
+            (secao.as_str(), a12.as_str(), a14.as_str()),
+            (
+                "Seção 3: Mão direita",
+                "Aula 12: Para assistir",
+                "Aula 14: Cinco notas"
+            )
+        );
+        // Vídeo da a12 visto (sem Exercícios): ✅ nela, ainda não na Seção.
+        v.acrescentar("s03-a12", 95.0, 100.0);
+        let (secao, a12, a14) = rotulos_da(&p, &v);
+        assert!(a12.starts_with("✅ Aula 12"), "{a12}");
+        assert!(!a14.starts_with("✅") && !secao.starts_with("✅"));
+        // Marcada à mão, mas com Exercícios por concluir: sem ✅.
+        v.definir_marca("s03-a14", Some(Marca::Marcada));
+        assert!(!rotulos_da(&p, &v).2.starts_with("✅"));
+        // Concluídos os 2 aprovados: ✅ na Aula e na Seção.
+        let ids: Vec<String> = c.arvore[0].licoes[1]
+            .visiveis(false)
+            .map(|x| x.id.clone())
+            .collect();
+        for id in &ids {
+            assert!(p.registrar(id, 95.0));
+        }
+        let (secao, _, a14) = rotulos_da(&p, &v);
+        assert!(a14.starts_with("✅ Aula 14"), "{a14}");
+        assert!(secao.starts_with("✅ Seção 3"), "{secao}");
+        // Desmarcar força não vista.
+        v.definir_marca("s03-a14", Some(Marca::Desmarcada));
+        let (secao, _, a14) = rotulos_da(&p, &v);
+        assert!(!a14.starts_with("✅") && !secao.starts_with("✅"));
+    }
+
+    #[test]
     fn contagem_so_na_aula_com_os_exercicios_que_faltam() {
         let (_d, c) = curso_sintetico();
         let mut p = ProgressoCurso::default();
         // Com não revisados: 4 praticáveis (2 aprovados, hipótese e em revisão).
-        let g = item_cursos(&c, &p, true, &fabrica());
+        let g = item_cursos(&c, &p, true, &fabrica(), &AulasVistas::default());
         let secao = &g.filhos[0];
         let (a12, a14) = (&secao.filhos[0], &secao.filhos[1]);
         assert_eq!(secao.contagem, None, "a Seção mostra a soma dos filhos");
@@ -965,10 +1040,10 @@ mod testes {
         assert_eq!(g.contagem_fechado(), Some(4), "nada contado duas vezes");
         // Concluir um tira um da conta.
         assert!(p.registrar("cinco-notas", 95.0));
-        let g = item_cursos(&c, &p, true, &fabrica());
+        let g = item_cursos(&c, &p, true, &fabrica(), &AulasVistas::default());
         assert_eq!(g.contagem_fechado(), Some(3));
         // Sem não revisados: só os 2 aprovados contam (e 1 já feito).
-        let g = item_cursos(&c, &p, false, &fabrica());
+        let g = item_cursos(&c, &p, false, &fabrica(), &AulasVistas::default());
         assert_eq!(g.contagem_fechado(), Some(1));
     }
 
@@ -979,7 +1054,7 @@ mod testes {
         for x in ["cinco-notas", "ida-e-volta"] {
             p.registrar(x, 100.0);
         }
-        let g = item_cursos(&c, &p, false, &fabrica());
+        let g = item_cursos(&c, &p, false, &fabrica(), &AulasVistas::default());
         assert_eq!(g.contagem_fechado(), None);
     }
 
@@ -988,7 +1063,7 @@ mod testes {
         let (_d, c) = curso_sintetico();
         let mut p = ProgressoCurso::default();
         p.registrar("cinco-notas", 90.0);
-        let g = item_cursos(&c, &p, false, &fabrica());
+        let g = item_cursos(&c, &p, false, &fabrica(), &AulasVistas::default());
         let ex = &g.filhos[0].filhos[1].filhos;
         assert_eq!(
             ex[0].rotulo,
@@ -1001,7 +1076,7 @@ mod testes {
     fn nao_revisado_aparece_com_selo_so_com_a_preferencia_ligada() {
         let (_d, c) = curso_sintetico();
         let p = ProgressoCurso::default();
-        let ligada = item_cursos(&c, &p, true, &fabrica());
+        let ligada = item_cursos(&c, &p, true, &fabrica(), &AulasVistas::default());
         let ex = &ligada.filhos[0].filhos[1].filhos;
         assert_eq!(
             rotulos(ex),
@@ -1013,7 +1088,7 @@ mod testes {
             ],
             "rejeitada nunca aparece"
         );
-        let desligada = item_cursos(&c, &p, false, &fabrica());
+        let desligada = item_cursos(&c, &p, false, &fabrica(), &AulasVistas::default());
         let ex = &desligada.filhos[0].filhos[1].filhos;
         assert_eq!(
             rotulos(ex),
@@ -1031,7 +1106,13 @@ mod testes {
     fn arvore_de_fabrica_tem_licao_e_exercicio() {
         let f = fabrica();
         let c = CursoListado::de_fabrica();
-        let g = item_cursos(&c, &ProgressoCurso::default(), true, &f);
+        let g = item_cursos(
+            &c,
+            &ProgressoCurso::default(),
+            true,
+            &f,
+            &AulasVistas::default(),
+        );
         assert_eq!(g.rota.como_texto(), ROTA_FICHA);
         let licoes = &g.filhos[..];
         assert_eq!(licoes.len(), f.licoes.len());
@@ -1066,7 +1147,13 @@ mod testes {
         let primeiro = f.faixas[li].start;
         f.progresso[primeiro].concluido = true;
         let c = CursoListado::de_fabrica();
-        let g = item_cursos(&c, &ProgressoCurso::default(), true, &f);
+        let g = item_cursos(
+            &c,
+            &ProgressoCurso::default(),
+            true,
+            &f,
+            &AulasVistas::default(),
+        );
         let aula = &g.filhos[li];
         assert!(aula.filhos[0].rotulo.starts_with(MARCA_CONCLUIDO));
         // Quem tem pré-requisito por concluir aparece indisponível, com o motivo.

@@ -36,6 +36,7 @@ impl AppPianoTutor {
     /// Um passo por quadro dos Cursos, do professor e da Chamada e resposta.
     pub(super) fn atualizar_cursos(&mut self) {
         let agora_s = self.agora_s();
+        self.acompanhar_aula_vista();
         for ev in self.cursos.atualizar() {
             match ev {
                 EventoPratica::Passo(i) => {
@@ -281,13 +282,127 @@ impl AppPianoTutor {
     pub(super) fn item_cursos(&self) -> ItemNavegacao {
         let curso = self.cursos.curso_selecionado();
         let vazio = crate::cursos::ProgressoCurso::default();
+        let vistas_vazias = crate::aula_vista::AulasVistas::default();
         let progresso = self.cursos.progresso_de(&curso.id).unwrap_or(&vazio);
         arvore_curso::item_cursos(
             curso,
             progresso,
             self.cursos.usar_nao_revisado,
             &self.exercicios,
+            if self.aulas_vistas_curso.as_deref() == Some(curso.id.as_str()) {
+                &self.aulas_vistas
+            } else {
+                &vistas_vazias
+            },
         )
+    }
+
+    // --- Aula vista ---------------------------------------------------------------------------
+
+    /// O Curso e a Aula de uma rota de Aula de Curso de tutor (a Lição de fábrica não tem).
+    pub(super) fn aula_do_menu(&self, rota: &str) -> Option<(String, String)> {
+        match DestinoCurso::de_rota(rota)? {
+            DestinoCurso::Aula {
+                curso,
+                secao: Some(_),
+                licao,
+            } => Some((curso, licao)),
+            _ => None,
+        }
+    }
+
+    /// Lê do perfil a Aula vista do Curso, se o cache é de outro.
+    fn carregar_aulas_vistas(&mut self, curso: &str) {
+        if self.aulas_vistas_curso.as_deref() == Some(curso) {
+            return;
+        }
+        self.gravar_aulas_vistas();
+        self.aulas_vistas = crate::aula_vista::AulasVistas::de_texto(&ler_secao(
+            &self.banco,
+            &secoes::aulas_vistas(curso),
+        ));
+        self.aulas_vistas_curso = Some(curso.to_owned());
+    }
+
+    /// Grava o que está pendente da Aula vista.
+    pub(super) fn gravar_aulas_vistas(&mut self) {
+        if !self.aulas_vistas_sujas {
+            return;
+        }
+        self.aulas_vistas_sujas = false;
+        if let Some(curso) = self.aulas_vistas_curso.clone() {
+            self.gravar_secao(
+                &secoes::aulas_vistas(&curso),
+                &self.aulas_vistas.para_texto(),
+            );
+        }
+    }
+
+    /// A cada quadro: soma o tempo realmente tocado do vídeo da Aula aberta no Player. Busca,
+    /// pulo e pausa não contam. Grava ao pausar, ao sair da Aula e a cada 5 s tocando.
+    pub(super) fn acompanhar_aula_vista(&mut self) {
+        let curso = self.cursos.curso_selecionado().id.clone();
+        self.carregar_aulas_vistas(&curso);
+        let amostra = self.cursos.player.as_ref().and_then(|p| {
+            p.amostra_de_reproducao()
+                .map(|(pos, dur, tocando)| (p.licao_id.clone(), pos, dur, tocando))
+        });
+        let Some((licao, pos, duracao, tocando)) = amostra else {
+            self.cronometro_aula.zerar();
+            self.cronometro_chave = None;
+            self.gravar_aulas_vistas();
+            return;
+        };
+        let chave = (curso.clone(), licao.clone());
+        if self.cronometro_chave.as_ref() != Some(&chave) {
+            self.gravar_aulas_vistas();
+            self.cronometro_aula.zerar();
+            self.cronometro_chave = Some(chave);
+        }
+        let delta = self.cronometro_aula.passo(pos, tocando);
+        if self.aulas_vistas.acrescentar(&licao, delta, duracao) && delta > 0.0 {
+            self.aulas_vistas_sujas = true;
+        }
+        let agora = self.agora_s();
+        if self.aulas_vistas_sujas && (!tocando || agora - self.aulas_vistas_gravadas_em >= 5.0) {
+            self.aulas_vistas_gravadas_em = agora;
+            self.gravar_aulas_vistas();
+        }
+    }
+
+    /// Marca ou desmarca à mão e grava já.
+    pub(super) fn marcar_aula(
+        &mut self,
+        curso: &str,
+        licao: &str,
+        marca: crate::aula_vista::Marca,
+    ) {
+        self.carregar_aulas_vistas(curso);
+        if self.aulas_vistas.definir_marca(licao, Some(marca)) {
+            self.aulas_vistas_sujas = true;
+            self.gravar_aulas_vistas();
+        }
+    }
+
+    /// O menu de contexto de uma Aula no menu lateral.
+    pub(super) fn desenhar_menu_da_aula(&mut self, ui: &mut egui::Ui, rota: &str) {
+        let Some((curso, licao)) = self.aula_do_menu(rota) else {
+            return;
+        };
+        let marca = if self.aulas_vistas_curso.as_deref() == Some(curso.as_str()) {
+            self.aulas_vistas.marca(&licao)
+        } else {
+            None
+        };
+        for (acao, habilitada) in crate::aula_vista::acoes_do_menu(marca) {
+            if ui
+                .add_enabled(habilitada, egui::Button::new(acao.rotulo()))
+                .clicked()
+            {
+                self.marcar_aula(&curso, &licao, acao.marca());
+                ui.close();
+            }
+        }
     }
 
     /// Início › Curso › Seção › Aula › Exercício (Início › Curso › Lição › Exercício na fábrica).
@@ -1451,6 +1566,44 @@ estado = "aprovada"
             .iter()
             .find(|i| i.rota.como_texto() == ROTA_CURSOS)
             .expect("item Cursos")
+    }
+
+    #[test]
+    fn menu_de_contexto_so_nas_aulas_de_tutor_e_marcar_grava_no_perfil() {
+        use crate::aula_vista::{AulasVistas, Marca};
+        let mut b = bancada(true);
+        b.app.cursos.selecionar(1);
+        let aula = rota_da_aula("s03-a12");
+        assert!(b.app.item_tem_menu_de_contexto(&Rota::nova(aula.clone())));
+        for nao in [
+            ROTA_CURSOS.to_owned(),
+            "cursos:teste.sintetico:s03".to_owned(),
+            rota_do_exercicio(),
+            "cursos:fabrica:primeiros-passos".to_owned(),
+            ROTA_EXERCICIOS.to_owned(),
+        ] {
+            assert!(
+                !b.app.item_tem_menu_de_contexto(&Rota::nova(nao.clone())),
+                "{nao}"
+            );
+        }
+        b.app.marcar_aula(ID_CURSO, "s03-a12", Marca::Marcada);
+        let salvo =
+            AulasVistas::de_texto(&ler_secao(&b.app.banco, &secoes::aulas_vistas(ID_CURSO)));
+        assert_eq!(salvo.marca("s03-a12"), Some(Marca::Marcada));
+        let g = b.app.navegacao();
+        assert!(
+            cursos_do_menu(&g).filhos[0].filhos[0]
+                .rotulo
+                .starts_with("✅ Aula 12")
+        );
+        b.app.marcar_aula(ID_CURSO, "s03-a12", Marca::Desmarcada);
+        let g = b.app.navegacao();
+        assert!(
+            !cursos_do_menu(&g).filhos[0].filhos[0]
+                .rotulo
+                .starts_with("✅")
+        );
     }
 
     #[test]
