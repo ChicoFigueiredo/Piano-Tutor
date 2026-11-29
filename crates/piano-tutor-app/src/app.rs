@@ -2629,6 +2629,47 @@ mod testes {
     }
 
     #[test]
+    fn nenhuma_acao_da_ribbon_fica_sem_icone() {
+        let acoes = acoes::acoes(&EstadoApp::novo());
+        let abas = acoes::abas();
+        let faltam = bancada_casca::teste::acoes_sem_icone(
+            &acoes,
+            &abas,
+            &crate::icones::familia().com_base(),
+        );
+        assert!(faltam.is_empty(), "Ações da Ribbon sem ícone: {faltam:?}");
+    }
+
+    #[test]
+    fn todos_os_temas_do_app_passam_no_contraste() {
+        let catalogo = CatalogoDeTemas::ler(TOKENS_JSON, TEMAS_JSON).expect("tokens e temas");
+        let mut todas = Vec::new();
+        // Cada tema no nível que declara em `contrast` (AAA nos de Alto contraste).
+        for (id, f) in bancada_casca::tema::verificar_catalogo(&catalogo) {
+            todas.push(format!("{id}: {f:?}"));
+        }
+        for (id, f) in bancada_casca::tema::verificar_tons_do_catalogo(&catalogo) {
+            todas.push(format!("{id} (tom): {f:?}"));
+        }
+        let aaa: Vec<&str> = catalogo
+            .temas()
+            .iter()
+            .zip(catalogo.descricoes())
+            .filter(|(_, d)| d.contraste == "aaa")
+            .map(|(t, _)| t.id.as_str())
+            .collect();
+        assert_eq!(
+            aaa,
+            ["contraste-claro", "contraste-escuro", "contraste-ambar"]
+        );
+        assert!(
+            todas.is_empty(),
+            "contraste insuficiente:\n{}",
+            todas.join("\n")
+        );
+    }
+
+    #[test]
     fn a_janela_desenha_sem_erro_de_acoes_ou_abas() {
         let mut c = casca();
         let ctx = Context::default();
@@ -2669,7 +2710,7 @@ mod testes {
         assert_eq!(c.app.estado.tema_atual().id, "executivo");
         assert_eq!(c.app.estado.textos_de_status()[2], "Tema: Executivo");
 
-        for _ in 0..4 {
+        for _ in 0..(TEMAS.len() - 1) {
             apertar(&mut c, &ctx, Key::T, Modifiers::COMMAND);
         }
         assert_eq!(c.tema().tema.id, "grafite", "volta ao primeiro");

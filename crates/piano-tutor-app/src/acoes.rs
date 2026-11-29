@@ -1,7 +1,7 @@
 //! O registro de ações e as abas do Ribbon, como dados puros (sem janela).
 
 use crate::dedos::NOMENCLATURAS;
-use crate::estado::{EstadoApp, TEMAS, ids};
+use crate::estado::{EstadoApp, FAMILIA_ALTO_CONTRASTE, TEMAS, ids};
 use bancada_casca::egui::Key;
 use bancada_casca::{Aba, Acao, Atalho, Grupo, ids as ids_casca};
 
@@ -85,66 +85,106 @@ pub fn acoes(estado: &EstadoApp) -> Vec<Acao> {
 
 /// As abas do Ribbon: Início e Exibir. As ações `casca.*` são da casca.
 pub fn abas() -> Vec<Aba> {
-    let ids_dos_temas: Vec<String> = TEMAS.iter().map(|t| ids::tema(t.id)).collect();
+    let ids_dos_temas: Vec<(bool, String)> = TEMAS
+        .iter()
+        .map(|t| (t.familia == FAMILIA_ALTO_CONTRASTE, ids::tema(t.id)))
+        .collect();
     let mut grupo_tema: Vec<&str> = vec![ids::TEMA_ALTERNAR];
-    grupo_tema.extend(ids_dos_temas.iter().map(String::as_str));
+    grupo_tema.extend(
+        ids_dos_temas
+            .iter()
+            .filter(|(alto, _)| !alto)
+            .map(|(_, id)| id.as_str()),
+    );
+    let grupo_contraste: Vec<&str> = ids_dos_temas
+        .iter()
+        .filter(|(alto, _)| *alto)
+        .map(|(_, id)| id.as_str())
+        .collect();
     let ids_dos_dedos: Vec<String> = NOMENCLATURAS.iter().map(|n| ids::dedos(*n)).collect();
     let grupo_dedos: Vec<&str> = ids_dos_dedos.iter().map(String::as_str).collect();
 
     vec![
         Aba::nova("inicio", "Início", "I")
             .grupo(
-                Grupo::novo("instrumento", "Instrumento", &[]).com_controle(CONTROLE_INSTRUMENTO),
+                Grupo::novo("instrumento", "Instrumento", &[])
+                    .com_controle(CONTROLE_INSTRUMENTO)
+                    .icone("piano")
+                    .prioridade(10),
             )
-            .grupo(Grupo::novo("som", "Som", &[ids::TIMBRES, ids::PANICO]))
-            .grupo(Grupo::novo(
-                "teclado",
-                "Teclado",
-                &[ids::TECLADO_61, ids::MONITOR_MIDI, ids::CALIBRACAO],
-            ))
-            .grupo(Grupo::novo(
-                "praticar",
-                "Praticar",
-                &[ids::CURSOS, ids::EXERCICIOS, ids::ACORDES, ids::RITMOS],
-            ))
-            .grupo(Grupo::novo(
-                "musica",
-                "Música",
-                &[ids::PARTITURA, ids::GRAVACAO],
-            ))
-            .grupo(Grupo::novo("dedos", "Dedilhado", &[]).com_controle(CONTROLE_DEDOS))
-            .grupo(Grupo::novo("perfil", "Perfil", &[]).com_controle(CONTROLE_PERFIL))
-            .grupo(Grupo::novo("ajuda", "Ajuda", &[ids::SOBRE])),
+            .grupo(Grupo::novo("som", "Som", &[ids::TIMBRES, ids::PANICO]).icone("timbres"))
+            .grupo(
+                Grupo::novo(
+                    "teclado",
+                    "Teclado",
+                    &[ids::TECLADO_61, ids::MONITOR_MIDI, ids::CALIBRACAO],
+                )
+                .icone("teclado"),
+            )
+            .grupo(
+                Grupo::novo(
+                    "praticar",
+                    "Praticar",
+                    &[ids::CURSOS, ids::EXERCICIOS, ids::ACORDES, ids::RITMOS],
+                )
+                .icone("exercicios")
+                .prioridade(9),
+            )
+            .grupo(
+                Grupo::novo("musica", "Música", &[ids::PARTITURA, ids::GRAVACAO])
+                    .icone("partitura"),
+            )
+            .grupo(
+                Grupo::novo("dedos", "Dedilhado", &[])
+                    .com_controle(CONTROLE_DEDOS)
+                    .icone("dedos"),
+            )
+            .grupo(
+                Grupo::novo("perfil", "Perfil", &[])
+                    .com_controle(CONTROLE_PERFIL)
+                    .icone("usuario"),
+            )
+            .grupo(Grupo::novo("ajuda", "Ajuda", &[ids::SOBRE]).icone("sobre")),
         Aba::nova("exibir", "Exibir", "E")
-            .grupo(Grupo::novo("tema", "Tema", &grupo_tema))
-            .grupo(Grupo::novo("dedos-exibir", "Dedilhado", &grupo_dedos))
-            .grupo(Grupo::novo(
-                "ribbon",
-                "Ribbon",
-                &[
-                    ids_casca::RIBBON_RECOLHER,
-                    ids_casca::RIBBON_CLASSICO,
-                    ids_casca::RIBBON_SIMPLES,
-                ],
-            ))
-            .grupo(Grupo::novo(
-                "menu",
-                "Menu lateral",
-                &[
-                    ids_casca::MENU_PLANO,
-                    ids_casca::MENU_ACORDEAO,
-                    ids_casca::MENU_SUBMENUS,
-                ],
-            ))
-            .grupo(Grupo::novo(
-                "janela",
-                "Janela",
-                &[
-                    ids_casca::TELA_CHEIA,
-                    ids_casca::MODO_FOCO,
-                    ids_casca::DENSIDADE_COMPACTA,
-                ],
-            )),
+            .grupo(Grupo::novo("tema", "Tema", &grupo_tema).icone("tema"))
+            .grupo(Grupo::novo("contraste", FAMILIA_ALTO_CONTRASTE, &grupo_contraste).icone("tema"))
+            .grupo(Grupo::novo("dedos-exibir", "Dedilhado", &grupo_dedos).icone("dedos"))
+            .grupo(
+                Grupo::novo(
+                    "ribbon",
+                    "Ribbon",
+                    &[
+                        ids_casca::RIBBON_RECOLHER,
+                        ids_casca::RIBBON_CLASSICO,
+                        ids_casca::RIBBON_SIMPLES,
+                    ],
+                )
+                .icone("ribbon-classico"),
+            )
+            .grupo(
+                Grupo::novo(
+                    "menu",
+                    "Menu lateral",
+                    &[
+                        ids_casca::MENU_PLANO,
+                        ids_casca::MENU_ACORDEAO,
+                        ids_casca::MENU_SUBMENUS,
+                    ],
+                )
+                .icone("lista"),
+            )
+            .grupo(
+                Grupo::novo(
+                    "janela",
+                    "Janela",
+                    &[
+                        ids_casca::TELA_CHEIA,
+                        ids_casca::MODO_FOCO,
+                        ids_casca::DENSIDADE_COMPACTA,
+                    ],
+                )
+                .icone("janela"),
+            ),
     ]
 }
 
@@ -180,13 +220,16 @@ mod testes {
             "piano.tema.ebano",
             "piano.tema.grafite",
             "piano.tema.executivo",
+            "piano.tema.contraste-claro",
+            "piano.tema.contraste-escuro",
+            "piano.tema.contraste-ambar",
             "piano.dedos.numeros",
             "piano.dedos.letras",
             "piano.dedos.ingles-antigo",
         ] {
             assert!(l.get(id).is_some(), "falta a ação {id}");
         }
-        assert_eq!(l.len(), 21);
+        assert_eq!(l.len(), 24);
         let ids: HashSet<&str> = l.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids.len(), l.len());
         assert!(ids.iter().all(|i| i.starts_with("piano.")));
