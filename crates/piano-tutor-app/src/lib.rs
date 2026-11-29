@@ -18,6 +18,7 @@ pub mod abertura;
 pub mod acoes;
 pub mod acordes;
 pub mod app;
+pub mod arvore_curso;
 pub mod atalhos_partitura;
 pub mod autosave;
 pub mod baixar_sf2;
