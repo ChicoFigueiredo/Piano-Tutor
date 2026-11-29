@@ -49,6 +49,7 @@ pub mod pratica_versao;
 pub mod preferencias;
 pub mod professor;
 pub mod professor_falante;
+pub mod professor_por_aula;
 pub mod retratos;
 pub mod revisao;
 pub mod ritmo;

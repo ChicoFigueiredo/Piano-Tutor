@@ -31,6 +31,14 @@ pub mod secoes {
     pub const TEMA: &str = "tema";
     /// Preferências da janela (tema, densidade, escala, Ribbon, painéis, tela cheia), em JSON.
     pub const CASCA: &str = "casca";
+
+    /// Prefixo das seções do "Professor fala" por Aula: uma seção por Curso.
+    pub const PREFIXO_PROFESSOR_FALA: &str = "professor.fala.";
+
+    /// A seção do "Professor fala" por Aula (por Lição, no Curso de fábrica) do Curso `curso`.
+    pub fn professor_fala(curso: &str) -> String {
+        format!("{PREFIXO_PROFESSOR_FALA}{curso}")
+    }
 }
 
 /// Arquivos de texto antigos importados na primeira abertura: (seção, arquivo).
@@ -438,5 +446,32 @@ mod testes {
             Some("volume=0.3\n")
         );
         let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    #[test]
+    fn professor_fala_por_aula_vai_no_perfil_ativo_e_cada_perfil_tem_o_seu() {
+        use crate::professor_por_aula::FalaPorAula;
+        let b = BancoPreferencias::em_memoria().expect("banco");
+        let secao = secoes::professor_fala("luciano.alves");
+        assert_eq!(secao, "professor.fala.luciano.alves");
+        assert_eq!(b.ler(&secao).expect("ler"), None, "padrão = nada escolhido");
+        let mut f = FalaPorAula::default();
+        f.definir("s03-a14", true);
+        // Sobre o perfil de fábrica, grava em "Meu perfil", como toda preferência.
+        assert_eq!(
+            b.gravar(&secao, &f.para_texto()).expect("gravar"),
+            Gravacao::CriouPessoal
+        );
+        let meu = b.ativo().expect("ativo");
+        let lido = FalaPorAula::de_texto(&b.ler(&secao).expect("ler").expect("gravado"));
+        assert_eq!(lido.escolhido("s03-a14"), Some(true));
+        // Um perfil novo parte de uma cópia; mudar nele não mexe no outro.
+        let outro = b.criar("Outro", meu.id).expect("criar");
+        b.ativar(outro.id).expect("ativar");
+        f.definir("s03-a14", false);
+        b.gravar(&secao, &f.para_texto()).expect("gravar");
+        b.ativar(meu.id).expect("ativar");
+        let de_volta = FalaPorAula::de_texto(&b.ler(&secao).expect("ler").expect("gravado"));
+        assert_eq!(de_volta.escolhido("s03-a14"), Some(true));
     }
 }
