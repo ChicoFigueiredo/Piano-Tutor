@@ -35,8 +35,12 @@ Biblioteca de partituras do aplicativo, com as de domínio público que vêm com
 _Evitar_: biblioteca, repositório, banco de partituras
 
 **Árvore do Curso**:
-Navegação de um Curso no menu lateral, abaixo da escolha do Curso: Seção › Aula › Exercício num Curso de tutor, Lição › Exercício no Curso de fábrica; mostra o que falta e o que foi concluído.
+Navegação de um Curso no menu lateral: fica abaixo do item Cursos, depois da escolha do Curso, com Seção › Aula › Exercício num Curso de tutor, Lição › Exercício no Curso de fábrica; mostra o que falta e o que foi concluído.
 _Evitar_: índice, sumário, treeview
+
+**Aula vista**:
+Aula de um Curso de tutor que o aluno já assistiu: o tempo realmente tocado do vídeo (sem contar busca, pulo ou pausa) chegou a 90% da duração, ou ele a marcou à mão, e todos os seus Exercícios estão concluídos; "Desmarcar" a força a não vista. Aparece com ✅ na frente na Árvore do Curso, e a Seção fica ✅ quando todas as suas Aulas estão vistas. Fica no perfil, por Curso.
+_Evitar_: assistida, concluída (concluído é do Exercício)
 
 **Ficha do Curso**:
 Página de um Curso como um todo: autor, licença, selo de confiança, progresso e a pasta dos vídeos.

@@ -35,6 +35,14 @@ pub mod secoes {
     /// Prefixo das seções do "Professor fala" por Aula: uma seção por Curso.
     pub const PREFIXO_PROFESSOR_FALA: &str = "professor.fala.";
 
+    /// Prefixo das seções da Aula vista: uma seção por Curso.
+    pub const PREFIXO_AULAS_VISTAS: &str = "aulas.vistas.";
+
+    /// A seção do tempo assistido e das marcas de Aula vista do Curso `curso`.
+    pub fn aulas_vistas(curso: &str) -> String {
+        format!("{PREFIXO_AULAS_VISTAS}{curso}")
+    }
+
     /// A seção do "Professor fala" por Aula (por Lição, no Curso de fábrica) do Curso `curso`.
     pub fn professor_fala(curso: &str) -> String {
         format!("{PREFIXO_PROFESSOR_FALA}{curso}")

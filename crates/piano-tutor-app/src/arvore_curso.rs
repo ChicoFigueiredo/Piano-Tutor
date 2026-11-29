@@ -1,10 +1,11 @@
 //! A **Árvore do Curso** (CONTEXT.md): a navegação do Curso escolhido no menu lateral, sem janela.
 //!
-//! - Curso de tutor: Seção › Aula › Exercício (3 níveis de [`ItemNavegacao`], cada um com rota);
+//! - Curso de tutor: Seção › Aula › Exercício, filhos do item "Cursos" (4 níveis de
+//!   [`ItemNavegacao`] com ele, cada um com rota);
 //! - Curso de fábrica: Lição › Exercício.
 //!
 //! Tudo aqui é lógica pura e testável: as rotas (e o caminho de volta, [`DestinoCurso::de_rota`]),
-//! a montagem do grupo "Cursos", as contagens do que falta, a trilha e a escolha automática da
+//! a montagem do item "Cursos", as contagens do que falta, a trilha e a escolha automática da
 //! tela da Aula pelo conteúdo ([`escolher_tela`]). O desenho fica em `tela_cursos` e a ligação
 //! com a casca, em `app`.
 //!
@@ -24,19 +25,18 @@
 //!
 //! Contagens: só a Aula (e a Lição de fábrica) leva `.contagem(n)` com os Exercícios que faltam. A
 //! Seção não leva a própria: o menu mostra a soma dos filhos quando ela está fechada, e a soma do
-//! grupo no cabeçalho recolhido não conta nada duas vezes (regra do README da casca).
+//! item "Cursos" fechado não conta nada duas vezes (regra do README da casca).
 
+use crate::aula_vista::{AulasVistas, rotulo_com_marca, secao_vista};
 use crate::cursos::{CursoListado, ID_FABRICA, LicaoNaArvore, ProgressoCurso, SecaoNaArvore, Selo};
 use crate::estado::{ROTA_CURSOS, ROTA_EXERCICIOS};
 use crate::exercicios::EstadoExercicios;
-use bancada_casca::{GrupoNavegacao, ItemNavegacao};
+use bancada_casca::ItemNavegacao;
 
 /// Rota da Ficha do Curso e prefixo de todas as outras.
 pub const ROTA_FICHA: &str = "cursos";
 
-/// Id estável do grupo "Cursos" (a casca lembra se ficou aberto ou recolhido).
-pub const ID_GRUPO: &str = "cursos";
-/// Id do topo do grupo Cursos (o seletor de Curso), desenhado pela casca acima da árvore.
+/// Id do topo do item Cursos (o seletor de Curso), desenhado pela casca acima da árvore.
 pub const ID_TOPO_SELETOR: &str = "cursos.seletor";
 
 /// O selo discreto dos Exercícios não revisados: símbolo e texto, nunca só cor.
@@ -323,6 +323,7 @@ fn item_da_aula(
     l: &LicaoNaArvore,
     progresso: &ProgressoCurso,
     permitir: bool,
+    vistas: &AulasVistas,
 ) -> ItemNavegacao {
     let destino = DestinoCurso::Aula {
         curso: curso.to_owned(),
@@ -344,12 +345,15 @@ fn item_da_aula(
             )
         })
         .collect();
+    let faltam = faltam_na_aula(l, progresso, permitir);
     let mut aula = item(
         &destino,
-        format!("Aula {}: {}", l.numero, l.titulo),
+        rotulo_com_marca(
+            format!("Aula {}: {}", l.numero, l.titulo),
+            vistas.aula_vista(&l.id, faltam),
+        ),
         "tocar",
     );
-    let faltam = faltam_na_aula(l, progresso, permitir);
     if faltam > 0 {
         aula = aula.contagem(faltam as u64);
     }
@@ -361,20 +365,26 @@ fn item_da_secao(
     s: &SecaoNaArvore,
     progresso: &ProgressoCurso,
     permitir: bool,
+    vistas: &AulasVistas,
 ) -> ItemNavegacao {
     let destino = DestinoCurso::Secao {
         curso: curso.to_owned(),
         secao: s.id.clone(),
     };
+    let vista = secao_vista(
+        s.licoes
+            .iter()
+            .map(|l| vistas.aula_vista(&l.id, faltam_na_aula(l, progresso, permitir))),
+    );
     item(
         &destino,
-        format!("Seção {}: {}", s.numero, s.titulo),
+        rotulo_com_marca(format!("Seção {}: {}", s.numero, s.titulo), vista),
         "abrir",
     )
     .filhos(
         s.licoes
             .iter()
-            .map(|l| item_da_aula(curso, &s.id, l, progresso, permitir))
+            .map(|l| item_da_aula(curso, &s.id, l, progresso, permitir, vistas))
             .collect(),
     )
 }
@@ -420,32 +430,61 @@ fn itens_da_fabrica(f: &EstadoExercicios) -> Vec<ItemNavegacao> {
         .collect()
 }
 
-/// O grupo "Cursos" do menu lateral: a Ficha do Curso e a Árvore do Curso escolhido.
-pub fn grupo_cursos(
+/// A partir de quantos Cursos instalados o seletor ganha a caixa de pesquisa.
+pub const CURSOS_PARA_PESQUISA: usize = 4;
+
+/// O seletor de Curso mostra a pesquisa quando há vários Cursos.
+#[must_use]
+pub fn seletor_tem_pesquisa(quantidade: usize) -> bool {
+    quantidade >= CURSOS_PARA_PESQUISA
+}
+
+/// O Curso aparece na lista filtrada se cada palavra da pesquisa está no nome ou no autor,
+/// sem diferenciar maiúsculas nem acentos.
+#[must_use]
+pub fn curso_casa_com_pesquisa(nome: &str, autor: &str, pesquisa: &str) -> bool {
+    let normal = |t: &str| -> String {
+        t.chars()
+            .flat_map(char::to_lowercase)
+            .map(|c| match c {
+                'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+                'é' | 'è' | 'ê' | 'ë' => 'e',
+                'í' | 'ì' | 'î' | 'ï' => 'i',
+                'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+                'ú' | 'ù' | 'û' | 'ü' => 'u',
+                'ç' => 'c',
+                outro => outro,
+            })
+            .collect()
+    };
+    let alvo = format!("{} {}", normal(nome), normal(autor));
+    normal(pesquisa)
+        .split_whitespace()
+        .all(|palavra| alvo.contains(palavra))
+}
+
+/// O item "Cursos" do primeiro nível do menu lateral: toca na Ficha do Curso, leva o seletor de
+/// Curso no topo e tem por filhos a Árvore do Curso escolhido.
+pub fn item_cursos(
     curso: &CursoListado,
     progresso: &ProgressoCurso,
     permitir_nao_revisado: bool,
     fabrica: &EstadoExercicios,
-) -> GrupoNavegacao {
-    let mut itens = vec![item(
-        &DestinoCurso::Ficha,
-        "Ficha do Curso".to_owned(),
-        "sobre",
-    )];
-    if curso.e_fabrica() {
-        itens.extend(itens_da_fabrica(fabrica));
+    vistas: &AulasVistas,
+) -> ItemNavegacao {
+    let filhos = if curso.e_fabrica() {
+        itens_da_fabrica(fabrica)
     } else {
-        itens.extend(
-            curso
-                .arvore
-                .iter()
-                .map(|s| item_da_secao(&curso.id, s, progresso, permitir_nao_revisado)),
-        );
-    }
-    GrupoNavegacao::novo("Cursos", itens)
-        .id(ID_GRUPO)
+        curso
+            .arvore
+            .iter()
+            .map(|s| item_da_secao(&curso.id, s, progresso, permitir_nao_revisado, vistas))
+            .collect()
+    };
+    ItemNavegacao::novo(ROTA_FICHA, "Cursos", "exercicios")
+        .id(ROTA_FICHA)
         .com_topo(ID_TOPO_SELETOR)
-        .recolhivel()
+        .filhos(filhos)
 }
 
 // --- Trilha -----------------------------------------------------------------------------------
@@ -869,18 +908,28 @@ mod testes {
         );
     }
 
+    /// O item dentro de um grupo, como o menu o recebe (a validação da casca é por grupo).
+    fn no_menu(item: ItemNavegacao) -> bancada_casca::GrupoNavegacao {
+        bancada_casca::GrupoNavegacao::novo("Piano Tutor", vec![item])
+    }
+
     // --- árvore do Curso de tutor ---
 
     #[test]
     fn arvore_de_tutor_tem_tres_niveis_com_rota_propria() {
         let (_d, c) = curso_sintetico();
-        let g = grupo_cursos(&c, &ProgressoCurso::default(), true, &fabrica());
+        let g = item_cursos(
+            &c,
+            &ProgressoCurso::default(),
+            true,
+            &fabrica(),
+            &AulasVistas::default(),
+        );
         assert_eq!(g.rotulo, "Cursos");
-        assert!(g.recolhivel);
-        assert_eq!(g.chave(), ID_GRUPO);
+        assert_eq!(g.id.as_deref(), Some(ROTA_FICHA));
         assert_eq!(g.topo.as_deref(), Some(ID_TOPO_SELETOR));
-        assert_eq!(g.itens[0].rota.como_texto(), ROTA_FICHA);
-        let secao = &g.itens[1];
+        assert_eq!(g.rota.como_texto(), ROTA_FICHA);
+        let secao = &g.filhos[0];
         assert_eq!(secao.rota.como_texto(), format!("cursos:{ID_CURSO}:s03"));
         assert_eq!(
             rotulos(&secao.filhos),
@@ -897,21 +946,26 @@ mod testes {
             ex.rota.como_texto(),
             format!("cursos:{ID_CURSO}:s03:s03-a14:cinco-notas")
         );
-        assert_eq!(
-            g.itens.iter().map(ItemNavegacao::profundidade).max(),
-            Some(3)
-        );
-        assert!(bancada_casca::navegacao::validar(&[g]).is_empty());
+        assert_eq!(g.profundidade(), 4, "Cursos › Seção › Aula › Exercício");
+        assert!(bancada_casca::navegacao::validar(&[no_menu(g)]).is_empty());
     }
 
     #[test]
     fn rotas_e_ids_sao_unicos_e_estaveis_entre_montagens() {
         let (_d, c) = curso_sintetico();
-        let monta = || grupo_cursos(&c, &ProgressoCurso::default(), true, &fabrica());
+        let monta = || {
+            item_cursos(
+                &c,
+                &ProgressoCurso::default(),
+                true,
+                &fabrica(),
+                &AulasVistas::default(),
+            )
+        };
         let (a, b) = (monta(), monta());
         assert_eq!(a, b);
         let mut vistas = std::collections::HashSet::new();
-        for i in bancada_casca::navegacao::itens_com_rota(&[a]) {
+        for i in bancada_casca::navegacao::itens_com_rota(&[no_menu(a)]) {
             assert!(
                 vistas.insert(i.rota.como_texto().to_owned()),
                 "{:?}",
@@ -922,26 +976,75 @@ mod testes {
     }
 
     #[test]
+    fn aula_e_secao_vistas_ganham_o_check_na_frente() {
+        use crate::aula_vista::Marca;
+        let (_d, c) = curso_sintetico();
+        let mut p = ProgressoCurso::default();
+        let mut v = AulasVistas::default();
+        let rotulos_da = |p: &ProgressoCurso, v: &AulasVistas| {
+            let g = item_cursos(&c, p, false, &fabrica(), v);
+            let s = &g.filhos[0];
+            (
+                s.rotulo.clone(),
+                s.filhos[0].rotulo.clone(),
+                s.filhos[1].rotulo.clone(),
+            )
+        };
+        let (secao, a12, a14) = rotulos_da(&p, &v);
+        assert_eq!(
+            (secao.as_str(), a12.as_str(), a14.as_str()),
+            (
+                "Seção 3: Mão direita",
+                "Aula 12: Para assistir",
+                "Aula 14: Cinco notas"
+            )
+        );
+        // Vídeo da a12 visto (sem Exercícios): ✅ nela, ainda não na Seção.
+        v.acrescentar("s03-a12", 95.0, 100.0);
+        let (secao, a12, a14) = rotulos_da(&p, &v);
+        assert!(a12.starts_with("✅ Aula 12"), "{a12}");
+        assert!(!a14.starts_with("✅") && !secao.starts_with("✅"));
+        // Marcada à mão, mas com Exercícios por concluir: sem ✅.
+        v.definir_marca("s03-a14", Some(Marca::Marcada));
+        assert!(!rotulos_da(&p, &v).2.starts_with("✅"));
+        // Concluídos os 2 aprovados: ✅ na Aula e na Seção.
+        let ids: Vec<String> = c.arvore[0].licoes[1]
+            .visiveis(false)
+            .map(|x| x.id.clone())
+            .collect();
+        for id in &ids {
+            assert!(p.registrar(id, 95.0));
+        }
+        let (secao, _, a14) = rotulos_da(&p, &v);
+        assert!(a14.starts_with("✅ Aula 14"), "{a14}");
+        assert!(secao.starts_with("✅ Seção 3"), "{secao}");
+        // Desmarcar força não vista.
+        v.definir_marca("s03-a14", Some(Marca::Desmarcada));
+        let (secao, _, a14) = rotulos_da(&p, &v);
+        assert!(!a14.starts_with("✅") && !secao.starts_with("✅"));
+    }
+
+    #[test]
     fn contagem_so_na_aula_com_os_exercicios_que_faltam() {
         let (_d, c) = curso_sintetico();
         let mut p = ProgressoCurso::default();
         // Com não revisados: 4 praticáveis (2 aprovados, hipótese e em revisão).
-        let g = grupo_cursos(&c, &p, true, &fabrica());
-        let secao = &g.itens[1];
+        let g = item_cursos(&c, &p, true, &fabrica(), &AulasVistas::default());
+        let secao = &g.filhos[0];
         let (a12, a14) = (&secao.filhos[0], &secao.filhos[1]);
         assert_eq!(secao.contagem, None, "a Seção mostra a soma dos filhos");
         assert_eq!(a12.contagem, None, "Aula só de vídeo não tem o que faltar");
         assert_eq!(a14.contagem, Some(4));
         assert!(a14.filhos.iter().all(|x| x.contagem.is_none()));
         assert_eq!(secao.contagem_fechado(), Some(4));
-        assert_eq!(g.soma_contagens(), Some(4), "nada contado duas vezes");
+        assert_eq!(g.contagem_fechado(), Some(4), "nada contado duas vezes");
         // Concluir um tira um da conta.
         assert!(p.registrar("cinco-notas", 95.0));
-        let g = grupo_cursos(&c, &p, true, &fabrica());
-        assert_eq!(g.soma_contagens(), Some(3));
+        let g = item_cursos(&c, &p, true, &fabrica(), &AulasVistas::default());
+        assert_eq!(g.contagem_fechado(), Some(3));
         // Sem não revisados: só os 2 aprovados contam (e 1 já feito).
-        let g = grupo_cursos(&c, &p, false, &fabrica());
-        assert_eq!(g.soma_contagens(), Some(1));
+        let g = item_cursos(&c, &p, false, &fabrica(), &AulasVistas::default());
+        assert_eq!(g.contagem_fechado(), Some(1));
     }
 
     #[test]
@@ -951,8 +1054,8 @@ mod testes {
         for x in ["cinco-notas", "ida-e-volta"] {
             p.registrar(x, 100.0);
         }
-        let g = grupo_cursos(&c, &p, false, &fabrica());
-        assert_eq!(g.soma_contagens(), None);
+        let g = item_cursos(&c, &p, false, &fabrica(), &AulasVistas::default());
+        assert_eq!(g.contagem_fechado(), None);
     }
 
     #[test]
@@ -960,8 +1063,8 @@ mod testes {
         let (_d, c) = curso_sintetico();
         let mut p = ProgressoCurso::default();
         p.registrar("cinco-notas", 90.0);
-        let g = grupo_cursos(&c, &p, false, &fabrica());
-        let ex = &g.itens[1].filhos[1].filhos;
+        let g = item_cursos(&c, &p, false, &fabrica(), &AulasVistas::default());
+        let ex = &g.filhos[0].filhos[1].filhos;
         assert_eq!(
             ex[0].rotulo,
             format!("{MARCA_CONCLUIDO} Cinco notas no piano")
@@ -973,8 +1076,8 @@ mod testes {
     fn nao_revisado_aparece_com_selo_so_com_a_preferencia_ligada() {
         let (_d, c) = curso_sintetico();
         let p = ProgressoCurso::default();
-        let ligada = grupo_cursos(&c, &p, true, &fabrica());
-        let ex = &ligada.itens[1].filhos[1].filhos;
+        let ligada = item_cursos(&c, &p, true, &fabrica(), &AulasVistas::default());
+        let ex = &ligada.filhos[0].filhos[1].filhos;
         assert_eq!(
             rotulos(ex),
             [
@@ -985,8 +1088,8 @@ mod testes {
             ],
             "rejeitada nunca aparece"
         );
-        let desligada = grupo_cursos(&c, &p, false, &fabrica());
-        let ex = &desligada.itens[1].filhos[1].filhos;
+        let desligada = item_cursos(&c, &p, false, &fabrica(), &AulasVistas::default());
+        let ex = &desligada.filhos[0].filhos[1].filhos;
         assert_eq!(
             rotulos(ex),
             ["Cinco notas no piano", "Ida e volta (chamada e resposta)"]
@@ -1003,9 +1106,15 @@ mod testes {
     fn arvore_de_fabrica_tem_licao_e_exercicio() {
         let f = fabrica();
         let c = CursoListado::de_fabrica();
-        let g = grupo_cursos(&c, &ProgressoCurso::default(), true, &f);
-        assert_eq!(g.itens[0].rota.como_texto(), ROTA_FICHA);
-        let licoes = &g.itens[1..];
+        let g = item_cursos(
+            &c,
+            &ProgressoCurso::default(),
+            true,
+            &f,
+            &AulasVistas::default(),
+        );
+        assert_eq!(g.rota.como_texto(), ROTA_FICHA);
+        let licoes = &g.filhos[..];
         assert_eq!(licoes.len(), f.licoes.len());
         let primeira = &licoes[0];
         assert_eq!(
@@ -1016,7 +1125,7 @@ mod testes {
         let (feitos, total) = f.andamento_licao(0);
         assert_eq!(primeira.contagem, Some((total - feitos) as u64));
         assert!(primeira.filhos.iter().all(|x| x.contagem.is_none()));
-        for it in bancada_casca::navegacao::itens_com_rota(std::slice::from_ref(&g)) {
+        for it in bancada_casca::navegacao::itens_com_rota(&[no_menu(g.clone())]) {
             if it.rota.como_texto() != ROTA_FICHA {
                 let d = DestinoCurso::de_rota(it.rota.como_texto()).expect("rota de destino");
                 assert!(
@@ -1026,7 +1135,7 @@ mod testes {
                 );
             }
         }
-        assert!(bancada_casca::navegacao::validar(&[g]).is_empty());
+        assert!(bancada_casca::navegacao::validar(&[no_menu(g)]).is_empty());
     }
 
     #[test]
@@ -1038,11 +1147,18 @@ mod testes {
         let primeiro = f.faixas[li].start;
         f.progresso[primeiro].concluido = true;
         let c = CursoListado::de_fabrica();
-        let g = grupo_cursos(&c, &ProgressoCurso::default(), true, &f);
-        let aula = &g.itens[1 + li];
+        let g = item_cursos(
+            &c,
+            &ProgressoCurso::default(),
+            true,
+            &f,
+            &AulasVistas::default(),
+        );
+        let aula = &g.filhos[li];
         assert!(aula.filhos[0].rotulo.starts_with(MARCA_CONCLUIDO));
         // Quem tem pré-requisito por concluir aparece indisponível, com o motivo.
-        let bloqueados: Vec<&ItemNavegacao> = g.itens[1..]
+        let bloqueados: Vec<&ItemNavegacao> = g
+            .filhos
             .iter()
             .flat_map(|l| &l.filhos)
             .filter(|x| x.indisponivel.is_some())
@@ -1205,5 +1321,28 @@ mod testes {
             texto_do_curso_no_seletor(&CursoListado::de_fabrica()),
             "Curso de fábrica · [OK] do Piano Tutor"
         );
+    }
+
+    #[test]
+    fn pesquisa_do_seletor_so_com_varios_cursos_e_sem_acento() {
+        assert!(!seletor_tem_pesquisa(2));
+        assert!(seletor_tem_pesquisa(CURSOS_PARA_PESQUISA));
+        let nome = "Curso de Piano Completo para Iniciantes";
+        assert!(curso_casa_com_pesquisa(nome, "Autor: Luciano Alves", ""));
+        assert!(curso_casa_com_pesquisa(
+            nome,
+            "Autor: Luciano Alves",
+            "piano luciano"
+        ));
+        assert!(curso_casa_com_pesquisa(
+            "Curso de fábrica",
+            "Autor: Piano Tutor",
+            "FABRICA"
+        ));
+        assert!(!curso_casa_com_pesquisa(
+            nome,
+            "Autor: Luciano Alves",
+            "violão"
+        ));
     }
 }

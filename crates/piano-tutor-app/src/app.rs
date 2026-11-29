@@ -188,8 +188,6 @@ pub struct AppPianoTutor {
     /// Campo de nome do seletor de perfil e o último aviso dele.
     nome_perfil: String,
     aviso_perfil: Option<(Tom, String)>,
-    /// A casca avisa o tema na abertura; só as trocas seguintes são gravadas no perfil.
-    tema_sincronizado: bool,
     /// Último texto gravado de cada retrato de tela ([`crate::retratos`]).
     retratos_gravados: Vec<(&'static str, String)>,
     /// Configuração do teclado (divisão, camada, efeitos, timbre das demonstrações) como o app a
@@ -202,6 +200,15 @@ pub struct AppPianoTutor {
     rota_completa: String,
     /// Curso e Aula (ou Lição) cujo "Professor fala" foi aplicado por último.
     aula_do_professor: Option<(String, String)>,
+    /// Aula vista do Curso escolhido (cache do perfil) e o Curso a que ela pertence.
+    aulas_vistas: crate::aula_vista::AulasVistas,
+    aulas_vistas_curso: Option<String>,
+    /// Quanto do vídeo da Aula aberta já foi assistido, amostra a amostra.
+    cronometro_aula: crate::aula_vista::Cronometro,
+    cronometro_chave: Option<(String, String)>,
+    /// Há tempo assistido ainda não gravado, e o relógio da última gravação.
+    aulas_vistas_sujas: bool,
+    aulas_vistas_gravadas_em: f64,
     relogio: Arc<dyn Relogio>,
     ultimo_quadro: Option<u64>,
     aviso_instalado: bool,
@@ -314,12 +321,17 @@ impl AppPianoTutor {
             banco,
             nome_perfil: String::new(),
             aviso_perfil: None,
-            tema_sincronizado: false,
             retratos_gravados: Vec::new(),
             config_som_vista: None,
             rota_atual: String::new(),
             rota_completa: String::new(),
             aula_do_professor: None,
+            aulas_vistas: crate::aula_vista::AulasVistas::default(),
+            aulas_vistas_curso: None,
+            cronometro_aula: crate::aula_vista::Cronometro::default(),
+            cronometro_chave: None,
+            aulas_vistas_sujas: false,
+            aulas_vistas_gravadas_em: 0.0,
             relogio: d.relogio,
             ultimo_quadro: None,
             aviso_instalado: false,
@@ -366,6 +378,9 @@ impl AppPianoTutor {
         self.retratos_gravados.clear();
         // O "Professor fala" por Aula é do perfil: a Aula aberta o lê de novo.
         self.aula_do_professor = None;
+        // A Aula vista também é do perfil: o cache do Curso é lido de novo.
+        self.aulas_vistas_curso = None;
+        self.aulas_vistas_sujas = false;
         for secao in s::TODAS {
             let t = ler_secao(&self.banco, secao);
             match secao {
@@ -440,6 +455,55 @@ impl AppPianoTutor {
         self.som.definir_volume(p.volume);
         let _ = self.som.definir_config_teclado(p.teclado);
         self.config_som_vista = Some(self.som.config_teclado());
+    }
+
+    /// Controle "Dedos" do Ribbon. Fora do modo compacto vai em duas colunas: nomenclatura
+    /// (com a legenda) e, ao lado, o mapa em todas as teclas com o modo logo abaixo.
+    fn desenhar_controle_dedos(&mut self, ui: &mut egui::Ui, compacto: bool) {
+        let atual = self.estado.nomenclatura_dedos();
+        let escolha = if compacto {
+            seletor_dedos(ui, atual, true)
+        } else {
+            ui.vertical(|ui| seletor_dedos(ui, atual, false)).inner
+        };
+        if let Some(n) = escolha {
+            self.trocar_dedos(n);
+        }
+        if compacto {
+            self.desenhar_mapa_dedos(ui, true);
+        } else {
+            ui.vertical(|ui| self.desenhar_mapa_dedos(ui, false));
+        }
+    }
+
+    /// "Em todas as teclas" com a tônica e, quando ligado, o modo do mapa.
+    fn desenhar_mapa_dedos(&mut self, ui: &mut egui::Ui, compacto: bool) {
+        if let Some(m) = seletor_mapa_dedos(ui, self.espelho.mapa_dedos) {
+            self.trocar_mapa_dedos(m);
+        }
+        if self.espelho.mapa_dedos.is_some() {
+            let atual = self.espelho.modo_mapa;
+            let mut modo = atual;
+            egui::ComboBox::from_id_salt("piano.modo-mapa")
+                .width(if compacto { 120.0 } else { 190.0 })
+                .selected_text(modo.nome())
+                .show_ui(ui, |ui| {
+                    for m in crate::dedos::MODOS_MAPA {
+                        ui.selectable_value(&mut modo, m, m.nome());
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "Escala em todas as oitavas: dedilhado contínuo (o 5 só entra no fim da \
+                         escala; as teclas fora dela mostram o dedo da escala cromática, num \
+                         círculo mais claro). Uma oitava: cada mão faz a escala de uma oitava, \
+                         com o 5 na ponta. Cinco dedos: um dedo por tecla na tônica.",
+                );
+            if modo != atual {
+                self.espelho.modo_mapa = modo;
+                self.gravar_exibicao();
+            }
+        }
     }
 
     /// Troca a nomenclatura dos dedos no teclado e grava nas preferências de exibição.
@@ -582,6 +646,7 @@ impl AppPianoTutor {
     /// Ativa um perfil e aplica tudo o que ele guarda (som, exibição, partitura); devolve o
     /// tema do perfil, se houver, para a casca trocar.
     pub fn trocar_perfil(&mut self, id: i64) -> Vec<Pedido> {
+        self.gravar_aulas_vistas();
         if let Err(e) = self.banco.ativar(id) {
             self.aviso_perfil = Some((Tom::Perigo, e));
             return Vec::new();
@@ -1169,6 +1234,11 @@ fn preferencias_da_janela(banco: &BancoPreferencias) -> Option<Preferencias> {
 /// Preferências da janela do perfil ativo, para o executável aplicar antes de abrir a janela.
 pub fn preferencias_da_janela_salvas() -> Option<Preferencias> {
     let pasta = pasta_de_sessoes_do_ambiente()?.parent()?.to_path_buf();
+    preferencias_da_janela_em(&pasta)
+}
+
+/// As da pasta de dados `pasta` (o banco de perfis dela).
+fn preferencias_da_janela_em(pasta: &Path) -> Option<Preferencias> {
     let banco = BancoPreferencias::abrir(&pasta.join(ARQUIVO_BANCO)).ok()?;
     preferencias_da_janela(&banco)
 }
@@ -1214,6 +1284,8 @@ pub fn config() -> ConfigCasca {
     config.icones = crate::icones::familia();
     // Bravura (SMuFL, OFL-1.1): o dedilhado da partitura usa seus glifos (ADR-0018, ticket 19).
     config.definicoes_de_fontes = Some(crate::partitura_visual::bravura::fontes_com_bravura());
+    // Tamanho e posição da janela voltam como o aluno deixou.
+    config.lembrar_janela = true;
     config.icone_janela = Some(crate::icones::icone_janela());
     config.id_app = Some("piano-tutor".to_owned());
     // O menu em Submenus cabe a Árvore do Curso; o usuário troca pelas Ações do menu (Exibir).
@@ -1250,6 +1322,7 @@ impl AppCasca for AppPianoTutor {
                     ItemNavegacao::novo(ROTA_MONITOR, "Monitor MIDI", "midi"),
                     ItemNavegacao::novo(ROTA_CALIBRACAO, "Calibrar teclado", "calibrar"),
                     ItemNavegacao::novo(ROTA_TECLADO, "Teclado", "teclado"),
+                    self.item_cursos(),
                     ItemNavegacao::novo(ROTA_EXERCICIOS, "Exercícios", "exercicios"),
                     ItemNavegacao::novo(ROTA_ACORDES, "Acordes e escalas", "acordes"),
                     ItemNavegacao::novo(ROTA_RITMOS, "Ritmos", "ritmos"),
@@ -1259,7 +1332,6 @@ impl AppCasca for AppPianoTutor {
                     ItemNavegacao::novo(ROTA_SOBRE, "Sobre", "sobre"),
                 ],
             ),
-            self.grupo_cursos(),
             GrupoNavegacao::novo(
                 "Tutor",
                 vec![ItemNavegacao::novo(
@@ -1322,6 +1394,14 @@ impl AppCasca for AppPianoTutor {
 
     /// À direita da trilha: os controles da Aula aberta ("Professor fala"), só nas rotas de
     /// Aula e Exercício.
+    fn item_tem_menu_de_contexto(&self, rota: &Rota) -> bool {
+        self.aula_do_menu(rota.como_texto()).is_some()
+    }
+
+    fn menu_de_contexto_do_item(&mut self, ui: &mut egui::Ui, rota: &Rota) {
+        self.desenhar_menu_da_aula(ui, rota.como_texto());
+    }
+
     fn desenhar_controles_da_trilha(&mut self, ui: &mut egui::Ui, rota: &Rota, _local: Local) {
         if rota_tem_controles_da_aula(rota.como_texto()) {
             self.desenhar_controles_da_aula(ui);
@@ -1488,35 +1568,12 @@ impl AppCasca for AppPianoTutor {
             return;
         }
         if id == acoes::CONTROLE_DEDOS {
-            let atual = self.estado.nomenclatura_dedos();
-            if let Some(n) = seletor_dedos(ui, atual, compacto) {
-                self.trocar_dedos(n);
-            }
-            if let Some(m) = seletor_mapa_dedos(ui, self.espelho.mapa_dedos) {
-                self.trocar_mapa_dedos(m);
-            }
-            if self.espelho.mapa_dedos.is_some() {
-                let atual = self.espelho.modo_mapa;
-                let mut modo = atual;
-                egui::ComboBox::from_id_salt("piano.modo-mapa")
-                    .width(if compacto { 120.0 } else { 190.0 })
-                    .selected_text(modo.nome())
-                    .show_ui(ui, |ui| {
-                        for m in crate::dedos::MODOS_MAPA {
-                            ui.selectable_value(&mut modo, m, m.nome());
-                        }
-                    })
-                    .response
-                    .on_hover_text(
-                        "Escala em todas as oitavas: dedilhado contínuo (o 5 só entra no fim da \
-                         escala; as teclas fora dela mostram o dedo da escala cromática, num \
-                         círculo mais claro). Uma oitava: cada mão faz a escala de uma oitava, \
-                         com o 5 na ponta. Cinco dedos: um dedo por tecla na tônica.",
-                    );
-                if modo != atual {
-                    self.espelho.modo_mapa = modo;
-                    self.gravar_exibicao();
-                }
+            // Clássico: duas colunas de no máximo duas linhas, para caber na altura do Ribbon
+            // sem cortar a última combo (nomenclatura | mapa e modo). Simples: tudo em linha.
+            if compacto {
+                self.desenhar_controle_dedos(ui, true);
+            } else {
+                ui.horizontal_top(|ui| self.desenhar_controle_dedos(ui, false));
             }
             return;
         }
@@ -1634,24 +1691,23 @@ impl AppCasca for AppPianoTutor {
             &preferencias.tema,
             preferencias.modo_ribbon == ModoRibbon::Recolhido,
         );
-        if self.tema_sincronizado {
-            let atual = self.banco.ler(secoes::TEMA).ok().flatten();
-            let fabrica = self.banco.ativo().is_ok_and(|p| p.de_fabrica);
-            // No de fábrica, o tema padrão não é mudança.
-            let padrao = fabrica && atual.is_none() && preferencias.tema == TEMAS[0].id;
-            if !padrao && atual.as_deref() != Some(preferencias.tema.as_str()) {
-                let tema = preferencias.tema.clone();
-                self.gravar_secao(secoes::TEMA, &tema);
-            }
-            // Ribbon recolhido, densidade, escala, painéis e tela cheia, na hora.
-            if let Ok(json) = serde_json::to_string(preferencias) {
-                let antes = self.banco.ler(secoes::CASCA).ok().flatten();
-                if antes.as_deref() != Some(json.as_str()) {
-                    self.gravar_secao(secoes::CASCA, &json);
-                }
+        // Toda mudança vinda da casca é gravada, a primeira inclusive (o primeiro Ctrl+/Ctrl−
+        // do aluno é a primeira mudança que ela avisa; a abertura não avisa nada).
+        let atual = self.banco.ler(secoes::TEMA).ok().flatten();
+        let fabrica = self.banco.ativo().is_ok_and(|p| p.de_fabrica);
+        // No de fábrica, o tema padrão não é mudança.
+        let padrao = fabrica && atual.is_none() && preferencias.tema == TEMAS[0].id;
+        if !padrao && atual.as_deref() != Some(preferencias.tema.as_str()) {
+            let tema = preferencias.tema.clone();
+            self.gravar_secao(secoes::TEMA, &tema);
+        }
+        // Ribbon recolhido, densidade, escala, painéis e tela cheia, na hora.
+        if let Ok(json) = serde_json::to_string(preferencias) {
+            let antes = self.banco.ler(secoes::CASCA).ok().flatten();
+            if antes.as_deref() != Some(json.as_str()) {
+                self.gravar_secao(secoes::CASCA, &json);
             }
         }
-        self.tema_sincronizado = true;
     }
 }
 
@@ -1692,6 +1748,176 @@ mod testes {
         };
         ctx.run_ui(entrada, |ui| c.desenhar(ui))
             .drop_without_applying_deltas();
+    }
+
+    fn app_em(pasta: &Path) -> AppPianoTutor {
+        AppPianoTutor::com_dispositivos(Dispositivos {
+            pasta_sessoes: Some(pasta.join("sessoes")),
+            ..Dispositivos::sem_hardware()
+        })
+    }
+
+    fn quadro_em(c: &mut Casca<AppPianoTutor>, ctx: &Context, t: f64, eventos: Vec<Event>) {
+        let mods = if eventos.is_empty() {
+            Modifiers::NONE
+        } else {
+            Modifiers::COMMAND
+        };
+        let entrada = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 800.0))),
+            time: Some(t),
+            events: std::iter::once(Event::ModifiersChanged(mods))
+                .chain(eventos)
+                .collect(),
+            ..Default::default()
+        };
+        ctx.run_ui(entrada, |ui| c.desenhar(ui))
+            .drop_without_applying_deltas();
+    }
+
+    fn ctrl_tecla(key: Key) -> Vec<Event> {
+        vec![Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        }]
+    }
+
+    /// Abre o app como o executável: preferências salvas aplicadas antes do primeiro quadro.
+    fn abrir_como_o_executavel(pasta: &Path) -> (Casca<AppPianoTutor>, Context) {
+        let janela = preferencias_da_janela_em(pasta);
+        let mut c = Casca::nova(app_em(pasta), config()).expect("casca");
+        if let Some(p) = janela {
+            c.aplicar_preferencias(&p);
+        }
+        (c, Context::default())
+    }
+
+    #[test]
+    fn o_zoom_por_ctrl_menos_e_gravado_e_volta_na_proxima_execucao() {
+        let dados = tempfile::tempdir().expect("dados");
+        let (mut c, ctx) = abrir_como_o_executavel(dados.path());
+        for i in 0..4 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        assert!((ctx.zoom_factor() - 1.0).abs() < 1e-6);
+        quadro_em(&mut c, &ctx, 0.5, ctrl_tecla(Key::Minus));
+        for i in 6..10 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        let zoom = ctx.zoom_factor();
+        assert!(zoom < 1.0, "o Ctrl+- reduziu o zoom: {zoom}");
+        drop(c);
+
+        let salvas = preferencias_da_janela_em(dados.path()).expect("a janela foi gravada");
+        assert!(
+            (salvas.escala - zoom).abs() < 1e-3,
+            "gravado {} esperado {zoom}",
+            salvas.escala
+        );
+        // Segunda execução: o zoom volta e continua depois dos primeiros quadros.
+        let (mut c, ctx) = abrir_como_o_executavel(dados.path());
+        for i in 0..6 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        assert!(
+            (ctx.zoom_factor() - zoom).abs() < 1e-3,
+            "reaplicado: {} esperado {zoom}",
+            ctx.zoom_factor()
+        );
+    }
+
+    #[test]
+    fn a_largura_do_menu_lateral_e_gravada_e_volta_na_proxima_execucao() {
+        use bancada_casca::EstiloMenu;
+        let dados = tempfile::tempdir().expect("dados");
+        let (mut c, ctx) = abrir_como_o_executavel(dados.path());
+        for i in 0..3 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        let mut p = c.preferencias();
+        p.largura_menu = Some(310.0);
+        c.aplicar_preferencias(&p);
+        // Uma mudança qualquer faz a casca avisar e o app gravar o JSON inteiro.
+        c.definir_estilo_menu(EstiloMenu::Plano);
+        for i in 3..8 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        assert!((c.estado.largura_do_menu() - 310.0).abs() < 1.0);
+        drop(c);
+        let salvas = preferencias_da_janela_em(dados.path()).expect("gravadas");
+        assert_eq!(salvas.largura_menu, Some(310.0));
+        let (mut c, ctx) = abrir_como_o_executavel(dados.path());
+        for i in 0..4 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        assert_eq!(c.preferencias().largura_menu, Some(310.0));
+        assert!((c.estado.largura_do_menu() - 310.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn estilo_do_menu_e_grupos_abertos_sao_gravados_com_a_primeira_mudanca_e_voltam() {
+        use bancada_casca::EstiloMenu;
+        let dados = tempfile::tempdir().expect("dados");
+        // Uma execução anterior deixou grupos do menu abertos.
+        let (mut c, ctx) = abrir_como_o_executavel(dados.path());
+        for i in 0..3 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        let mut p = c.preferencias();
+        p.menu_aberto.insert("cursos".to_owned(), true);
+        c.aplicar_preferencias(&p);
+        // O usuário troca o estilo (a primeira mudança que a casca avisa): grava tudo.
+        c.definir_estilo_menu(EstiloMenu::Plano);
+        for i in 3..8 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        drop(c);
+        let salvas = preferencias_da_janela_em(dados.path()).expect("gravadas");
+        assert_eq!(salvas.estilo_menu, Some(EstiloMenu::Plano));
+        assert_eq!(salvas.menu_aberto.get("cursos"), Some(&true));
+        let (mut c, ctx) = abrir_como_o_executavel(dados.path());
+        for i in 0..4 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        assert_eq!(c.preferencias().estilo_menu, Some(EstiloMenu::Plano));
+        assert_eq!(c.preferencias().menu_aberto.get("cursos"), Some(&true));
+    }
+
+    #[test]
+    fn abrir_e_desenhar_sem_mexer_em_nada_nao_cria_o_perfil_pessoal() {
+        let dados = tempfile::tempdir().expect("dados");
+        let (mut c, ctx) = abrir_como_o_executavel(dados.path());
+        for i in 0..8 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        assert!(c.app.perfis().1.expect("ativo").de_fabrica);
+        assert!(preferencias_da_janela_em(dados.path()).is_none());
+    }
+
+    #[test]
+    fn o_zoom_por_ctrl_mais_tambem_persiste_numa_pasta_com_preferencias_antigas() {
+        // Pasta que já tem um tema gravado, mas ainda nenhuma preferência da janela.
+        let dados = tempfile::tempdir().expect("dados");
+        {
+            let mut a = app_em(dados.path());
+            a.gravar_secao(secoes::TEMA, TEMAS[1].id);
+        }
+        let (mut c, ctx) = abrir_como_o_executavel(dados.path());
+        for i in 0..4 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        quadro_em(&mut c, &ctx, 0.5, ctrl_tecla(Key::Equals));
+        for i in 6..10 {
+            quadro_em(&mut c, &ctx, f64::from(i) * 0.1, Vec::new());
+        }
+        let zoom = ctx.zoom_factor();
+        assert!(zoom > 1.0, "o Ctrl++ aumentou o zoom: {zoom}");
+        drop(c);
+        let salvas = preferencias_da_janela_em(dados.path()).expect("gravada");
+        assert!((salvas.escala - zoom).abs() < 1e-3, "{}", salvas.escala);
     }
 
     fn apertar(c: &mut Casca<AppPianoTutor>, ctx: &Context, key: Key, mods: Modifiers) {
@@ -2317,6 +2543,37 @@ mod testes {
         assert!(faltam.is_empty(), "glifos ausentes: {faltam:?}");
     }
 
+    /// `Fonts::has_glyph` dá falso negativo para o que mora na mesma fonte do caractere de
+    /// reposição (a de emojis do egui tem o `◻`), então a cobertura se confere pelo desenho: o
+    /// glifo do caractere tem de ser diferente do de um caractere que nenhuma fonte tem.
+    #[test]
+    fn a_casca_lembra_o_tamanho_e_a_posicao_da_janela() {
+        assert!(config().lembrar_janela);
+    }
+
+    #[test]
+    fn as_fontes_da_janela_desenham_o_check_verde_da_aula_vista() {
+        let mut c = casca();
+        let ctx = Context::default();
+        quadro(&mut c, &ctx, Vec::new(), Modifiers::NONE);
+        quadro(&mut c, &ctx, Vec::new(), Modifiers::NONE);
+        for familia in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            let fonte = egui::FontId::new(14.0, familia.clone());
+            let caixa = |ch: char| {
+                let g = ctx.fonts_mut(|f| {
+                    f.layout_no_wrap(ch.to_string(), fonte.clone(), egui::Color32::WHITE)
+                });
+                let gl = &g.rows[0].glyphs[0];
+                (gl.uv_rect.min, gl.uv_rect.max, gl.advance_width.to_bits())
+            };
+            assert_ne!(
+                caixa('\u{2705}'),
+                caixa('\u{FFFF}'),
+                "o ✅ cai no glifo de reposição na família {familia:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_fonte_da_janela_tem_os_simbolos_da_tela_de_revisao() {
         let mut c = casca();
@@ -2586,5 +2843,24 @@ mod testes {
         ));
         assert!(super::rota_tem_controles_da_aula("cursos:fabrica:licao-1"));
         assert!(super::rota_tem_controles_da_aula(ROTA_EXERCICIOS));
+    }
+
+    /// O controle "Dedos" do Ribbon clássico, com o mapa ligado, cabe na altura das Ações
+    /// (três botões pequenos): a combo do modo não pode ficar cortada.
+    #[test]
+    fn controle_dedos_com_mapa_cabe_na_altura_do_ribbon() {
+        let mut c = casca();
+        c.app.espelho.mapa_dedos = Some(0);
+        let ctx = Context::default();
+        let mut altura = f32::MAX;
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let r = ui.vertical(|ui| {
+                c.app
+                    .desenhar_controle_ribbon(ui, acoes::CONTROLE_DEDOS, false)
+            });
+            altura = r.response.rect.height();
+        })
+        .drop_without_applying_deltas();
+        assert!(altura <= 66.0, "controle Dedos com {altura} px de altura");
     }
 }
