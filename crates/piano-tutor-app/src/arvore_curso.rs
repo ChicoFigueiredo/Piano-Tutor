@@ -27,6 +27,7 @@
 //! grupo no cabeçalho recolhido não conta nada duas vezes (regra do README da casca).
 
 use crate::cursos::{CursoListado, ID_FABRICA, LicaoNaArvore, ProgressoCurso, SecaoNaArvore, Selo};
+use crate::estado::{ROTA_CURSOS, ROTA_EXERCICIOS};
 use crate::exercicios::EstadoExercicios;
 use bancada_casca::{GrupoNavegacao, ItemNavegacao};
 
@@ -39,8 +40,10 @@ pub const ID_GRUPO: &str = "cursos";
 /// O selo discreto dos Exercícios não revisados: símbolo e texto, nunca só cor.
 pub const SELO_NAO_REVISADO: &str = "[!] não revisado";
 
-/// Marca do Exercício concluído, no começo do rótulo.
-pub const MARCA_CONCLUIDO: &str = "✓";
+/// Marca do Exercício concluído, no começo do rótulo. Texto simples, como no resto do app: a
+/// fonte da janela não tem o glifo ✓ (o teste `a_fonte_da_janela_tem_os_simbolos_dos_cursos`
+/// confere), e símbolo sozinho nunca basta.
+pub const MARCA_CONCLUIDO: &str = "[OK]";
 
 // --- Rotas ------------------------------------------------------------------------------------
 
@@ -216,6 +219,23 @@ pub fn e_rota_de_curso(texto: &str) -> bool {
         || texto
             .strip_prefix(ROTA_FICHA)
             .is_some_and(|r| r.starts_with(':'))
+}
+
+/// A tela do app que desenha a rota: `exercicios` para os destinos do Curso de fábrica (que
+/// usam a tela guiada de Exercícios), `cursos` para o resto de dentro de um Curso; qualquer outra
+/// rota é a própria tela.
+pub fn tela_da_rota(texto: &str) -> &str {
+    if !e_rota_de_curso(texto) {
+        return texto;
+    }
+    match DestinoCurso::de_rota(texto) {
+        Some(DestinoCurso::Aula { curso, .. } | DestinoCurso::Exercicio { curso, .. })
+            if curso == ID_FABRICA =>
+        {
+            ROTA_EXERCICIOS
+        }
+        _ => ROTA_CURSOS,
+    }
 }
 
 // --- Escolha da tela da Aula ------------------------------------------------------------------
@@ -791,6 +811,18 @@ mod testes {
         assert_eq!(DestinoCurso::Ficha.para_lembrar(), DestinoCurso::Ficha);
     }
 
+    #[test]
+    fn a_tela_da_rota_manda_a_fabrica_para_exercicios_e_o_resto_para_cursos() {
+        assert_eq!(tela_da_rota("cursos"), ROTA_CURSOS);
+        assert_eq!(tela_da_rota("cursos:c:s"), ROTA_CURSOS);
+        assert_eq!(tela_da_rota("cursos:c:s:l:x"), ROTA_CURSOS);
+        assert_eq!(tela_da_rota("cursos:fabrica:l"), ROTA_EXERCICIOS);
+        assert_eq!(tela_da_rota("cursos:fabrica:l:l%2F1"), ROTA_EXERCICIOS);
+        assert_eq!(tela_da_rota("cursos:malformada::"), ROTA_CURSOS);
+        assert_eq!(tela_da_rota("partitura"), "partitura");
+        assert_eq!(tela_da_rota("exercicios"), "exercicios");
+    }
+
     // --- escolha da tela ---
 
     #[test]
@@ -980,10 +1012,14 @@ mod testes {
         let (feitos, total) = f.andamento_licao(0);
         assert_eq!(primeira.contagem, Some((total - feitos) as u64));
         assert!(primeira.filhos.iter().all(|x| x.contagem.is_none()));
-        for it in bancada_casca::navegacao::itens_com_rota(&[g.clone()]) {
+        for it in bancada_casca::navegacao::itens_com_rota(std::slice::from_ref(&g)) {
             if it.rota.como_texto() != ROTA_FICHA {
                 let d = DestinoCurso::de_rota(it.rota.como_texto()).expect("rota de destino");
-                assert!(destino_existe(&[c.clone()], &f, &d), "{:?}", it.rota);
+                assert!(
+                    destino_existe(std::slice::from_ref(&c), &f, &d),
+                    "{:?}",
+                    it.rota
+                );
             }
         }
         assert!(bancada_casca::navegacao::validar(&[g]).is_empty());
@@ -1007,20 +1043,16 @@ mod testes {
             .flat_map(|l| &l.filhos)
             .filter(|x| x.indisponivel.is_some())
             .collect();
+        let esperados = (0..f.exercicios.len())
+            .filter(|i| !f.desbloqueado(*i))
+            .count();
+        assert!(esperados > 0, "a fábrica tem Exercícios com pré-requisito");
+        assert_eq!(bloqueados.len(), esperados);
         for b in bloqueados {
-            let i = f
-                .posicao(
-                    DestinoCurso::de_rota(b.rota.como_texto())
-                        .unwrap()
-                        .exercicio()
-                        .unwrap(),
-                )
-                .expect("existe");
-            assert!(!f.desbloqueado(i));
             assert!(
                 b.indisponivel
                     .as_ref()
-                    .is_some_and(|x| x.motivo.contains("conclua antes"))
+                    .is_some_and(|x| x.selo == "bloqueado" && x.motivo.contains("conclua antes"))
             );
         }
     }

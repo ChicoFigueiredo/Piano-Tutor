@@ -842,34 +842,7 @@ pub fn desenhar_player(ui: &mut Ui, e: &mut EstadoCursos, espelho: &mut EstadoEs
     }
     desenhar_teclado_embutido(ui, espelho);
 
-    // --- janela destacada ---
-    if p.destacado {
-        let mut fechar = false;
-        let textura = p.textura.clone();
-        let proporcao = p.proporcao;
-        ctx.show_viewport_immediate(
-            ViewportId::from_hash_of("player-aula-video"),
-            ViewportBuilder::default()
-                .with_title("Piano Tutor · Aula")
-                .with_inner_size([960.0, 540.0]),
-            |ui, _classe| {
-                let r = ui.max_rect();
-                ui.painter().rect_filled(r, 0.0, Color32::BLACK);
-                quadro_em(ui, textura.as_ref(), proporcao, r);
-                let vctx = ui.ctx().clone();
-                if ui.input(|i| i.key_pressed(Key::F)) {
-                    let cheia = vctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
-                    vctx.send_viewport_cmd(ViewportCommand::Fullscreen(!cheia));
-                }
-                if vctx.input(|i| i.viewport().close_requested()) {
-                    fechar = true;
-                }
-            },
-        );
-        if fechar {
-            p.destacado = false;
-        }
-    }
+    desenhar_janela_destacada(&ctx, &mut p);
 
     // Teclas de transporte (como num tocador de música).
     if !ui.ctx().egui_wants_keyboard_input() {
@@ -903,6 +876,126 @@ pub fn desenhar_player(ui: &mut Ui, e: &mut EstadoCursos, espelho: &mut EstadoEs
         ctx.request_repaint();
     }
     e.player = Some(p);
+}
+
+/// A janela do sistema com o vídeo (F nela: tela cheia), enquanto `p.destacado`.
+fn desenhar_janela_destacada(ctx: &Context, p: &mut EstadoPlayer) {
+    if p.destacado {
+        let mut fechar = false;
+        let textura = p.textura.clone();
+        let proporcao = p.proporcao;
+        ctx.show_viewport_immediate(
+            ViewportId::from_hash_of("player-aula-video"),
+            ViewportBuilder::default()
+                .with_title("Piano Tutor · Aula")
+                .with_inner_size([960.0, 540.0]),
+            |ui, _classe| {
+                let r = ui.max_rect();
+                ui.painter().rect_filled(r, 0.0, Color32::BLACK);
+                quadro_em(ui, textura.as_ref(), proporcao, r);
+                let vctx = ui.ctx().clone();
+                if ui.input(|i| i.key_pressed(Key::F)) {
+                    let cheia = vctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                    vctx.send_viewport_cmd(ViewportCommand::Fullscreen(!cheia));
+                }
+                if vctx.input(|i| i.viewport().close_requested()) {
+                    fechar = true;
+                }
+            },
+        );
+        if fechar {
+            p.destacado = false;
+        }
+    }
+}
+
+/// Aula só com vídeo (sem Exercício): a barra, o quadro e a linha do tempo, sem partitura nem
+/// teclado. Espaço pausa e continua; clicar no quadro também.
+pub fn desenhar_so_video(ui: &mut Ui, e: &mut EstadoCursos) {
+    let Some(mut p) = e.player.take() else {
+        return;
+    };
+    let ctx = ui.ctx().clone();
+    p.atualizar_textura(&ctx);
+    if ler_atalhos(ui).0 {
+        p.alternar_pausa();
+    }
+    if let Some(erro) = &p.erro_video {
+        ui.label(
+            RichText::new(format!("[!] Vídeo fora do app: {erro}"))
+                .color(Color32::from_rgb(230, 190, 70)),
+        );
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        if botao_icone(ui, Icone::Inicio)
+            .on_hover_text("Início: volta ao começo da Aula")
+            .clicked()
+        {
+            p.executar(Comando::BuscarEPausar(0.0));
+        }
+        let (icone, dica) = if p.pausado() {
+            (Icone::Tocar, "Tocar (Espaço)")
+        } else {
+            (Icone::Pausar, "Pausar (Espaço)")
+        };
+        if botao_icone(ui, icone).on_hover_text(dica).clicked() {
+            p.alternar_pausa();
+        }
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.label(formatar_instante(p.posicao()));
+        ui.separator();
+        ui.label("Velocidade:");
+        let mut v = p.velocidade;
+        ComboBox::from_id_salt("player-velocidade")
+            .selected_text(format!("{:.0}%", v * 100.0))
+            .show_ui(ui, |ui| {
+                for x in VELOCIDADES {
+                    ui.selectable_value(&mut v, x, format!("{:.0}%", x * 100.0));
+                }
+            });
+        if (v - p.velocidade).abs() > 1e-9 {
+            p.definir_velocidade(v);
+        }
+        ui.separator();
+        let destacar = if p.destacado {
+            "Recolher vídeo"
+        } else {
+            "Destacar vídeo"
+        };
+        if ui
+            .add_enabled(p.tem_video(), Button::new(destacar))
+            .on_hover_text("Leva o vídeo para uma janela própria (F nela: tela cheia)")
+            .clicked()
+        {
+            p.destacado = !p.destacado;
+        }
+    });
+    if !p.destacado {
+        let largura = ui.available_width();
+        let altura = (largura / p.proporcao.max(0.5)).clamp(160.0, 560.0);
+        desenhar_quadro(ui, &mut p, largura, altura);
+    }
+    desenhar_linha_do_tempo(ui, &mut p, None);
+    desenhar_janela_destacada(&ctx, &mut p);
+    if !p.pausado() || p.destacado {
+        ctx.request_repaint();
+    }
+    e.player = Some(p);
+}
+
+/// Leva o Player já aberto à Aula `licao_id` para o trecho do Exercício `exercicio_id` (ou ao
+/// começo da Aula). Devolve `false` se o Player aberto é de outra Aula (aí é preciso abrir).
+pub fn posicionar_player(e: &mut EstadoCursos, licao_id: &str, exercicio_id: Option<&str>) -> bool {
+    let Some(p) = e.player.as_mut().filter(|p| p.licao_id == licao_id) else {
+        return false;
+    };
+    let inicio = exercicio_id
+        .and_then(|id| p.trechos.iter().find(|t| t.exercicio_id == id))
+        .map_or(0.0, |t| t.inicio_s);
+    p.acompanhamento.recomecar();
+    p.executar(Comando::Buscar(inicio));
+    true
 }
 
 fn executar_transporte(
