@@ -12,6 +12,10 @@
 //! Acessibilidade: a cor nunca é o único sinal. Tecla ligada ganha contorno grosso e marca de
 //! forma (círculo na branca, losango na preta; cheia na mão direita, vazada na esquerda); a
 //! guia tem ponto; a errada tem um "X" desenhado e o nome da nota.
+//!
+//! **Cores de conteúdo (ADR-0019):** as cores das teclas, da moldura e das mãos são do domínio
+//! (o instrumento desenhado), não de interface, e por isso são literais documentados aqui, com
+//! uma paleta por base de tema. A interface em volta usa `crate::cores` (tokens da Bancada).
 
 use crate::espelho::{
     ALTURA_BRANCA, EstadoEspelho, GeometriaTecla, MARGEM, ZOOM_MAX, ZOOM_MIN, geometria,

@@ -128,7 +128,7 @@ impl Cores {
                     superficie_1: v.panel_fill,
                     superficie_3: v.faint_bg_color,
                     borda: v.widgets.noninteractive.bg_stroke.color,
-                    sucesso: Color32::from_rgb(98, 200, 120),
+                    sucesso: crate::cores::sucesso(ctx),
                     aviso: v.warn_fg_color,
                 }
             }
@@ -155,11 +155,7 @@ pub fn desenhar_tela(ui: &mut Ui, resumo: &Resumo) {
         .show(ui, |ui| {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(icones::glifo("piano"))
-                        .size(40.0)
-                        .color(p.acento),
-                );
+                ui.label(icones::icone(ui.ctx(), "piano").size(40.0).color(p.acento));
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
                     ui.label(RichText::new("Piano Tutor").size(28.0).strong());
@@ -213,7 +209,7 @@ fn pilula(ui: &mut Ui, icone: &str, texto: &str, ok: bool, p: &Cores) {
         .inner_margin(egui::Margin::symmetric(10, 4))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(icones::glifo(icone)).size(14.0).color(cor));
+                ui.label(icones::icone(ui.ctx(), icone).size(14.0).color(cor));
                 ui.label(RichText::new(texto).size(13.0));
             });
         });
@@ -243,13 +239,15 @@ fn cartao(ui: &mut Ui, c: &Cartao, p: &Cores) -> bool {
         if resp.hovered() {
             pintor.rect_filled(faixa, CornerRadius::same(2), p.acento);
         }
-        pintor.text(
-            rect.min + vec2(18.0, 14.0),
-            egui::Align2::LEFT_TOP,
-            icones::glifo(c.icone),
-            FontId::proportional(26.0),
-            p.acento,
-        );
+        if let Some((g, fonte)) = icones::fonte_do_icone(pintor.ctx(), c.icone, 26.0) {
+            pintor.text(
+                rect.min + vec2(18.0, 14.0),
+                egui::Align2::LEFT_TOP,
+                g,
+                fonte,
+                p.acento,
+            );
+        }
         pintor.text(
             rect.min + vec2(56.0, 18.0),
             egui::Align2::LEFT_TOP,
@@ -279,7 +277,11 @@ mod testes {
         for (_, cartoes) in SECOES {
             for c in cartoes {
                 assert!(rotas.insert(c.rota), "rota repetida {}", c.rota);
-                assert!(!icones::glifo(c.icone).is_empty(), "ícone {}", c.icone);
+                assert!(
+                    icones::glifo_e_familia(c.icone).is_some(),
+                    "ícone {}",
+                    c.icone
+                );
             }
         }
         assert_eq!(rotas.len(), 9);

@@ -8,7 +8,7 @@ use crate::ritmo::EstadoRitmo;
 use crate::som::ServicoSom;
 use crate::tela_espelho::{desenhar_teclado_embutido, texto_tela};
 use crate::treino_andamento::{Momento, Ordem};
-use bancada_casca::egui::{Button, Color32, ComboBox, RichText, ScrollArea, Slider, Ui, vec2};
+use bancada_casca::egui::{Button, ComboBox, RichText, ScrollArea, Slider, Ui, vec2};
 use piano_tutor_core::NotaMidi;
 use piano_tutor_core::ritmo::{BPM_MAX, BPM_MIN, Formula, Padrao};
 use piano_tutor_core::teclado::rotulo;
@@ -16,8 +16,6 @@ use piano_tutor_core::teoria::{
     ClasseAltura, GRAUS_ROMANOS, Qualidade, TipoEscala, campo_harmonico_maior,
 };
 use std::time::Duration;
-
-const VERDE: Color32 = Color32::from_rgb(70, 200, 110);
 
 fn ouvir_juntas(som: &mut ServicoSom, notas: &[NotaMidi]) {
     let t = som.agora_ns() + 30_000_000;
@@ -180,7 +178,7 @@ fn desenhar_dicionario(ui: &mut Ui, a: &mut EstadoAcordes, som: &mut ServicoSom)
             RichText::new(a.cifra_do_acorde(&acorde))
                 .size(30.0)
                 .strong()
-                .color(VERDE),
+                .color(crate::cores::sucesso(ui.ctx())),
         );
         ui.vertical(|ui| {
             ui.label(RichText::new(a.nome_do_acorde(&acorde)).strong());
@@ -220,7 +218,7 @@ fn desenhar_escalas(ui: &mut Ui, a: &mut EstadoAcordes, som: &mut ServicoSom) {
             ))
             .size(22.0)
             .strong()
-            .color(VERDE),
+            .color(crate::cores::sucesso(ui.ctx())),
         );
         if ui.button("Ouvir subindo").clicked() {
             ouvir_em_sequencia(som, &notas, 330);
@@ -297,7 +295,12 @@ fn desenhar_desafio(ui: &mut Ui, a: &mut EstadoAcordes, som: &mut ServicoSom) {
         } else {
             a.cifra_do_acorde(&alvo)
         };
-        ui.label(RichText::new(texto).size(40.0).strong().color(VERDE));
+        ui.label(
+            RichText::new(texto)
+                .size(40.0)
+                .strong()
+                .color(crate::cores::sucesso(ui.ctx())),
+        );
         if !a.de_ouvido {
             ui.label(RichText::new(a.nome_do_acorde(&alvo)).size(18.0));
         }
@@ -321,7 +324,7 @@ fn desenhar_desafio(ui: &mut Ui, a: &mut EstadoAcordes, som: &mut ServicoSom) {
     if a.aguardando_soltar {
         ui.label(
             RichText::new("Certo! Solte as teclas para o próximo.")
-                .color(VERDE)
+                .color(crate::cores::sucesso(ui.ctx()))
                 .size(18.0)
                 .strong(),
         );
@@ -434,9 +437,9 @@ fn desenhar_treino(
         }
         ui.add_space(12.0);
         let (texto, cor) = if ativo {
-            ("Parar", Color32::from_rgb(220, 90, 80))
+            ("Parar", crate::cores::perigo(ui.ctx()))
         } else {
-            ("Tocar", VERDE)
+            ("Tocar", crate::cores::sucesso(ui.ctx()))
         };
         if ui
             .add(
@@ -444,7 +447,7 @@ fn desenhar_treino(
                     RichText::new(texto)
                         .size(20.0)
                         .strong()
-                        .color(Color32::BLACK),
+                        .color(crate::cores::tinta_sobre(ui.ctx(), cor)),
                 )
                 .fill(cor)
                 .min_size(vec2(120.0, 36.0)),
@@ -485,8 +488,8 @@ fn desenhar_treino(
             let total = ritmo.padrao.formula.pulsos();
             for i in 0..total {
                 let cor = match pulso_agora {
-                    Some(p) if p == i && a.treino.ativo() => VERDE,
-                    _ => Color32::from_gray(90),
+                    Some(p) if p == i && a.treino.ativo() => crate::cores::sucesso(ui.ctx()),
+                    _ => crate::cores::texto_desabilitado(ui.ctx()),
                 };
                 let (r, _) =
                     ui.allocate_exact_size(vec2(26.0, 26.0), bancada_casca::egui::Sense::hover());
@@ -507,7 +510,12 @@ fn desenhar_treino(
                 bancada_casca::egui::Label::new(RichText::new(situacao).size(18.0).strong()),
             );
             if let Some(i) = a.treino.atual() {
-                ui.label(RichText::new(&i.rotulo).size(44.0).strong().color(VERDE));
+                ui.label(
+                    RichText::new(&i.rotulo)
+                        .size(44.0)
+                        .strong()
+                        .color(crate::cores::sucesso(ui.ctx())),
+                );
                 ui.label(RichText::new(&i.detalhe).size(18.0));
             }
             if let Some(p) = a.treino.proximo() {

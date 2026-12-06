@@ -2,12 +2,9 @@
 //! dos últimos eventos. Só desenha e coleta pedidos; o estado está em [`crate::monitor`].
 
 use crate::monitor::{AcaoMonitor, EstadoMonitor};
+use bancada_casca::componentes::selecao::{Dispositivo, EscolhaDeDispositivo, EventoSelecao};
 use bancada_casca::egui::{self, Color32, RichText, ScrollArea, Ui};
 use piano_tutor_midi::EstadoConexao;
-
-const VERDE: Color32 = Color32::from_rgb(98, 200, 120);
-const AMBAR: Color32 = Color32::from_rgb(255, 214, 102);
-const VERMELHO: Color32 = Color32::from_rgb(255, 120, 110);
 
 /// Desenha o painel e executa os pedidos feitos neste quadro. Devolve os pedidos (testes).
 pub fn desenhar_tela(ui: &mut Ui, m: &mut EstadoMonitor) -> Vec<AcaoMonitor> {
@@ -43,11 +40,11 @@ pub fn desenhar_tela(ui: &mut Ui, m: &mut EstadoMonitor) -> Vec<AcaoMonitor> {
     pedidos
 }
 
-fn cor_do_estado(e: &EstadoConexao) -> Color32 {
+fn cor_do_estado(ctx: &bancada_casca::egui::Context, e: &EstadoConexao) -> Color32 {
     match e {
-        EstadoConexao::Conectado { .. } => VERDE,
-        EstadoConexao::Conectando { .. } | EstadoConexao::Desconectado => AMBAR,
-        EstadoConexao::Erro { .. } => VERMELHO,
+        EstadoConexao::Conectado { .. } => crate::cores::sucesso(ctx),
+        EstadoConexao::Conectando { .. } | EstadoConexao::Desconectado => crate::cores::aviso(ctx),
+        EstadoConexao::Erro { .. } => crate::cores::perigo(ctx),
     }
 }
 
@@ -57,7 +54,7 @@ fn desenhar_conexao(ui: &mut Ui, m: &EstadoMonitor, pedidos: &mut Vec<AcaoMonito
         ui.label(
             RichText::new(m.texto_estado())
                 .strong()
-                .color(cor_do_estado(m.estado())),
+                .color(cor_do_estado(ui.ctx(), m.estado())),
         );
     });
     if let Some(d) = m.detalhe_estado() {
@@ -65,20 +62,35 @@ fn desenhar_conexao(ui: &mut Ui, m: &EstadoMonitor, pedidos: &mut Vec<AcaoMonito
     }
     ui.add_space(6.0);
 
+    ui.label(RichText::new("Porta de entrada").strong());
+    // A porta conectada leva a marca "atual"; a escolhida que sumiu (cabo fora) continua no
+    // topo, marcada "removida", com o nome guardado.
+    let conectada = matches!(m.estado(), EstadoConexao::Conectado { .. });
+    let dispositivos: Vec<Dispositivo<String>> = m
+        .portas()
+        .iter()
+        .map(|p| {
+            let d = Dispositivo::novo(p.clone(), p.clone(), "midi");
+            if conectada && m.selecao() == Some(p.as_str()) {
+                d.atual()
+            } else {
+                d
+            }
+        })
+        .collect();
+    let mut escolhida: Option<String> = m.selecao().map(str::to_owned);
+    let guardada = escolhida.clone().unwrap_or_default();
+    let mut escolha = EscolhaDeDispositivo::new("piano.porta-midi", &dispositivos, &mut escolhida)
+        .rotulo("Porta MIDI de entrada");
+    if !guardada.is_empty() {
+        escolha = escolha.rotulo_persistido(&guardada);
+    }
+    for evento in escolha.mostrar(ui).eventos {
+        if let EventoSelecao::Escolhida(p) = evento {
+            pedidos.push(AcaoMonitor::Escolher(p));
+        }
+    }
     ui.horizontal_wrapped(|ui| {
-        ui.label("Porta:");
-        let texto = m.selecao().unwrap_or("(nenhuma)").to_owned();
-        egui::ComboBox::from_id_salt("porta-midi")
-            .width(380.0)
-            .selected_text(texto)
-            .show_ui(ui, |ui| {
-                for p in m.portas() {
-                    let marcada = m.selecao() == Some(p.as_str());
-                    if ui.selectable_label(marcada, p).clicked() {
-                        pedidos.push(AcaoMonitor::Escolher(p.clone()));
-                    }
-                }
-            });
         if ui
             .button("Atualizar lista")
             .on_hover_text("Lista de novo as portas MIDI de entrada")
@@ -88,10 +100,16 @@ fn desenhar_conexao(ui: &mut Ui, m: &EstadoMonitor, pedidos: &mut Vec<AcaoMonito
         }
     });
     if m.portas().is_empty() {
-        ui.label(RichText::new("Nenhuma porta MIDI de entrada encontrada.").color(AMBAR));
+        ui.label(
+            RichText::new("Nenhuma porta MIDI de entrada encontrada.")
+                .color(crate::cores::aviso(ui.ctx())),
+        );
     }
     if let Some(e) = m.gerenciador().ultimo_erro_de_listagem() {
-        ui.label(RichText::new(format!("Falha ao listar portas: {e}")).color(AMBAR));
+        ui.label(
+            RichText::new(format!("Falha ao listar portas: {e}"))
+                .color(crate::cores::aviso(ui.ctx())),
+        );
     }
 
     let tem_porta = m.gerenciador().porta_selecionada().is_some();
@@ -135,7 +153,11 @@ fn desenhar_capacidades(ui: &mut Ui, m: &EstadoMonitor) {
             for l in m.capacidades() {
                 ui.label(l.nome);
                 let t = RichText::new(l.texto);
-                ui.label(if l.observada { t } else { t.color(AMBAR) });
+                ui.label(if l.observada {
+                    t
+                } else {
+                    t.color(crate::cores::aviso(ui.ctx()))
+                });
                 ui.end_row();
             }
         });
@@ -163,7 +185,7 @@ fn desenhar_log(ui: &mut Ui, m: &EstadoMonitor, pedidos: &mut Vec<AcaoMonitor>) 
             if ui.button("Parar log").clicked() {
                 pedidos.push(AcaoMonitor::PararLog);
             }
-            ui.label(RichText::new("gravando").color(VERDE));
+            ui.label(RichText::new("gravando").color(crate::cores::sucesso(ui.ctx())));
         } else if ui
             .button("Iniciar log")
             .on_hover_text("Grava um arquivo .ndjson novo por sessão, sem seriais nem VID:PID")
@@ -174,7 +196,10 @@ fn desenhar_log(ui: &mut Ui, m: &EstadoMonitor, pedidos: &mut Vec<AcaoMonitor>) 
     });
     match m.pasta_sessoes() {
         Some(p) => ui.label(RichText::new(format!("Pasta: {}", p.display())).weak()),
-        None => ui.label(RichText::new("Pasta de dados do usuário desconhecida.").color(AMBAR)),
+        None => ui.label(
+            RichText::new("Pasta de dados do usuário desconhecida.")
+                .color(crate::cores::aviso(ui.ctx())),
+        ),
     };
     if m.registrando() {
         if let Some(a) = m.arquivo_log() {
@@ -184,7 +209,10 @@ fn desenhar_log(ui: &mut Ui, m: &EstadoMonitor, pedidos: &mut Vec<AcaoMonitor>) 
             ui.label(format!("{linhas} linhas, {falhas} falhas de escrita"));
         }
         if let Some(e) = m.gerenciador().ultimo_erro_do_registro() {
-            ui.label(RichText::new(format!("Último erro de escrita: {e}")).color(AMBAR));
+            ui.label(
+                RichText::new(format!("Último erro de escrita: {e}"))
+                    .color(crate::cores::aviso(ui.ctx())),
+            );
         }
     }
     if let Some(msg) = m.mensagem_log() {

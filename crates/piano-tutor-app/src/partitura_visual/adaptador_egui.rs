@@ -1,6 +1,10 @@
 //! Adaptador do layout de partitura para o egui (ticket 06): único ponto em que as primitivas
 //! geométricas próprias (`geometria`) viram `Shape`s do egui, mais o estado e o componente de
 //! tela (rolagem, cache). O cálculo do layout e o hit test não passam por aqui.
+//!
+//! **Cores de conteúdo (ADR-0019):** papel, tinta, mãos, acerto e erro da partitura são do
+//! domínio (a página de música), não de interface. Ficam como literais documentados em
+//! `CoresPartitura`, uma paleta para base escura e outra para clara.
 
 use super::*;
 use crate::geometria::Alinha;

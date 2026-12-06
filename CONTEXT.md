@@ -116,6 +116,24 @@ _Evitar_: sessão
 Registro MIDI de uma execução (um take), sem quantização.
 _Evitar_: sessão, partitura
 
+### Preferências
+
+**Perfil**:
+Pessoa que estuda no aplicativo, com suas próprias escolhas de tela, tema e progresso; trocar de Perfil troca tudo isso de uma vez.
+_Evitar_: usuário, conta, sessão
+
+**Preferência de Perfil**:
+Escolha que acompanha quem estuda (tema, densidade, painéis, zoom, modo de prática) e muda quando se troca de Perfil.
+_Evitar_: configuração do usuário
+
+**Preferência de máquina**:
+Escolha que pertence ao computador e não a quem estuda (porta MIDI, SoundFont) e não muda ao trocar de Perfil.
+_Evitar_: configuração global, preferência do sistema
+
+**Tema de compatibilidade**:
+Tema próprio do Piano Tutor (Grafite e outros sete) mantido no catálogo da Bancada com o mesmo id, ao lado dos temas do Design System.
+_Evitar_: tema antigo, tema clássico
+
 ### Conteúdo gerado por IA
 
 **Hipótese**:
@@ -164,7 +182,7 @@ Sistema e máquina onde os Gates são verificados; hoje Linux no cerebro.
 _Evitar_: plataforma principal, sistema oficial
 
 **Plataforma de teste pessoal**:
-Sistema onde o titular usa o app com as mesmas funcionalidades, sem valer como evidência de Gate; hoje macOS no Mac Home.
+Sistema onde o titular usa o app com as mesmas funcionalidades, sem valer como evidência de Gate; hoje macOS no Mac Home e no Mac Neo.
 _Evitar_: porte, versão beta, segunda plataforma
 
 **Meta experimental**:

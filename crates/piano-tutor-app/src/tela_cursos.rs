@@ -23,10 +23,6 @@ use crate::tela_partitura::{OpcoesTela, desenhar_corpo};
 use bancada_casca::egui::{Button, Color32, RichText, ScrollArea, TextEdit, Ui};
 use piano_tutor_curso::Modo;
 
-const VERDE: Color32 = Color32::from_rgb(70, 200, 110);
-const VERMELHO: Color32 = Color32::from_rgb(235, 100, 100);
-const AMARELO: Color32 = Color32::from_rgb(230, 190, 70);
-
 /// O que a tela pede ao app (além do que ela mesma faz no [`EstadoCursos`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AcaoCursos {
@@ -54,17 +50,17 @@ pub struct ContextoCursos<'a> {
 
 fn mensagem(ui: &mut Ui, m: &Mensagem) {
     if m.erro {
-        ui.label(RichText::new(format!("[X] {}", m.texto)).color(VERMELHO));
+        ui.label(RichText::new(format!("[X] {}", m.texto)).color(crate::cores::perigo(ui.ctx())));
     } else {
         ui.label(RichText::new(&m.texto).weak());
     }
 }
 
-fn cor_do_selo(s: Selo) -> Option<Color32> {
+fn cor_do_selo(ctx: &bancada_casca::egui::Context, s: Selo) -> Option<Color32> {
     match s {
-        Selo::Fabrica | Selo::Confiavel => Some(VERDE),
-        Selo::ChaveDesconhecida => Some(AMARELO),
-        Selo::AssinaturaInvalida => Some(VERMELHO),
+        Selo::Fabrica | Selo::Confiavel => Some(crate::cores::sucesso(ctx)),
+        Selo::ChaveDesconhecida => Some(crate::cores::aviso(ctx)),
+        Selo::AssinaturaInvalida => Some(crate::cores::perigo(ctx)),
     }
 }
 
@@ -147,7 +143,7 @@ fn desenhar_ficha(
             curso.selo.rotulo()
         ))
         .strong();
-        if let Some(c) = cor_do_selo(curso.selo) {
+        if let Some(c) = cor_do_selo(ui.ctx(), curso.selo) {
             selo = selo.color(c);
         }
         ui.label(selo);
@@ -212,7 +208,7 @@ fn desenhar_progresso_e_preferencias(
                 "[!] {} aguardando revisão do tutor (ainda não aparecem para praticar).",
                 exercicios_aguardando(aguardando)
             ))
-            .color(AMARELO),
+            .color(crate::cores::aviso(ui.ctx())),
         );
     }
     desenhar_pasta_de_videos(ui, e);
@@ -271,11 +267,15 @@ pub fn nao_revisados(n: usize) -> String {
 }
 
 fn selo_nao_revisado(ui: &mut Ui) {
-    ui.label(RichText::new(SELO_NAO_REVISADO).small().color(AMARELO))
-        .on_hover_text(
-            "O tutor ainda não revisou este conteúdo (hipótese ou em revisão). Pode conter \
+    ui.label(
+        RichText::new(SELO_NAO_REVISADO)
+            .small()
+            .color(crate::cores::aviso(ui.ctx())),
+    )
+    .on_hover_text(
+        "O tutor ainda não revisou este conteúdo (hipótese ou em revisão). Pode conter \
              erros; use por sua conta.",
-        );
+    );
 }
 
 // --- Seção ------------------------------------------------------------------------------------
@@ -469,8 +469,8 @@ pub fn desenhar_painel_chamada(ui: &mut Ui, c: &ChamadaAtiva) -> Vec<AcaoCursos>
         let (n, total) = c.progresso();
         ui.label(RichText::new(format!("Chamada e resposta · chamada {n} de {total}")).strong());
         let cor = match &c.feedback {
-            Some(FeedbackVisual { acertou: true, .. }) => Some(VERDE),
-            Some(_) => Some(VERMELHO),
+            Some(FeedbackVisual { acertou: true, .. }) => Some(crate::cores::sucesso(ui.ctx())),
+            Some(_) => Some(crate::cores::perigo(ui.ctx())),
             None => None,
         };
         let mut estado = RichText::new(c.texto_do_estado()).size(26.0).strong();

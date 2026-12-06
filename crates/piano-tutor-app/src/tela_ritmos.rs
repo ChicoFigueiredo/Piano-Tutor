@@ -13,11 +13,6 @@ use piano_tutor_core::ritmo::{
     TOLERANCIA_MIN_MS, VEL_ACENTO,
 };
 
-const VERDE: Color32 = Color32::from_rgb(70, 200, 110);
-const AMBAR: Color32 = Color32::from_rgb(255, 196, 70);
-const VERMELHO: Color32 = Color32::from_rgb(230, 90, 80);
-const AZUL: Color32 = Color32::from_rgb(80, 150, 255);
-
 /// Teclas do PC que tocam os 8 pads nesta tela.
 const TECLAS_PADS: [Key; 8] = [
     Key::Num1,
@@ -84,9 +79,9 @@ fn alternar(r: &mut EstadoRitmo, som: &mut ServicoSom) {
 fn desenhar_transporte(ui: &mut Ui, r: &mut EstadoRitmo, som: &mut ServicoSom) {
     ui.horizontal_wrapped(|ui| {
         let (texto, cor) = if r.tocando() {
-            ("Parar", VERMELHO)
+            ("Parar", crate::cores::perigo(ui.ctx()))
         } else {
-            ("Tocar", VERDE)
+            ("Tocar", crate::cores::sucesso(ui.ctx()))
         };
         if ui
             .add(
@@ -94,7 +89,7 @@ fn desenhar_transporte(ui: &mut Ui, r: &mut EstadoRitmo, som: &mut ServicoSom) {
                     RichText::new(texto)
                         .size(18.0)
                         .strong()
-                        .color(Color32::BLACK),
+                        .color(crate::cores::tinta_sobre(ui.ctx(), cor)),
                 )
                 .fill(cor)
                 .min_size(vec2(96.0, 36.0)),
@@ -174,8 +169,8 @@ fn desenhar_pulsos(ui: &mut Ui, r: &EstadoRitmo, som: &ServicoSom) {
             let atual = pos.is_some_and(|x| x.pulso == i);
             let raio = if i == 0 { 16.0 } else { 12.0 };
             let preench = match (atual, i == 0) {
-                (true, true) => AMBAR,
-                (true, false) => AZUL,
+                (true, true) => crate::cores::aviso(ui.ctx()),
+                (true, false) => crate::cores::info(ui.ctx()),
                 _ => ui.visuals().extreme_bg_color,
             };
             p.circle(
@@ -190,7 +185,7 @@ fn desenhar_pulsos(ui: &mut Ui, r: &EstadoRitmo, som: &ServicoSom) {
                 (i + 1).to_string(),
                 egui::FontId::proportional(13.0),
                 if atual {
-                    Color32::BLACK
+                    crate::cores::tinta_sobre(ui.ctx(), crate::cores::sucesso(ui.ctx()))
                 } else {
                     ui.visuals().text_color()
                 },
@@ -307,7 +302,13 @@ fn desenhar_grade(ui: &mut Ui, r: &mut EstadoRitmo, som: &mut ServicoSom) {
                         }
                         let lado_ms = vec2(lado, lado);
                         if ui
-                            .add(botao_ms("M", r.mudo[i], AMBAR, lado_ms))
+                            .add(botao_ms(
+                                ui.ctx(),
+                                "M",
+                                r.mudo[i],
+                                crate::cores::aviso(ui.ctx()),
+                                lado_ms,
+                            ))
                             .on_hover_text(
                                 "Mudo: cala esta peça na bateria (não é salvo no padrão)",
                             )
@@ -316,7 +317,13 @@ fn desenhar_grade(ui: &mut Ui, r: &mut EstadoRitmo, som: &mut ServicoSom) {
                             r.mudo[i] = !r.mudo[i];
                         }
                         if ui
-                            .add(botao_ms("S", r.solo[i], VERDE, lado_ms))
+                            .add(botao_ms(
+                                ui.ctx(),
+                                "S",
+                                r.solo[i],
+                                crate::cores::sucesso(ui.ctx()),
+                                lado_ms,
+                            ))
                             .on_hover_text("Solo: só as peças em solo tocam (vence o mudo)")
                             .clicked()
                         {
@@ -330,16 +337,16 @@ fn desenhar_grade(ui: &mut Ui, r: &mut EstadoRitmo, som: &mut ServicoSom) {
                             let v = r.padrao.velocidade(i, passo);
                             let inicio_pulso = passo % por_pulso == 0;
                             let fundo = if v >= VEL_ACENTO {
-                                AMBAR
+                                crate::cores::aviso(ui.ctx())
                             } else if v > 0 {
-                                AZUL
+                                crate::cores::info(ui.ctx())
                             } else if inicio_pulso {
                                 ui.visuals().widgets.inactive.weak_bg_fill
                             } else {
                                 ui.visuals().extreme_bg_color
                             };
                             let borda = if atual == Some(passo) {
-                                Stroke::new(2.5, VERDE)
+                                Stroke::new(2.5, crate::cores::sucesso(ui.ctx()))
                             } else {
                                 Stroke::new(
                                     1.0,
@@ -355,10 +362,13 @@ fn desenhar_grade(ui: &mut Ui, r: &mut EstadoRitmo, som: &mut ServicoSom) {
                             };
                             if ui
                                 .add(
-                                    Button::new(RichText::new(texto).color(Color32::BLACK))
-                                        .fill(fundo)
-                                        .stroke(borda)
-                                        .min_size(vec2(lado, lado)),
+                                    Button::new(
+                                        RichText::new(texto)
+                                            .color(crate::cores::tinta_sobre(ui.ctx(), fundo)),
+                                    )
+                                    .fill(fundo)
+                                    .stroke(borda)
+                                    .min_size(vec2(lado, lado)),
                                 )
                                 .clicked()
                             {
@@ -379,9 +389,20 @@ fn desenhar_grade(ui: &mut Ui, r: &mut EstadoRitmo, som: &mut ServicoSom) {
 }
 
 /// Botão pequeno de alternância (M de mudo, S de solo).
-fn botao_ms(letra: &str, ligado: bool, cor: Color32, tamanho: egui::Vec2) -> Button<'static> {
+fn botao_ms(
+    ctx: &egui::Context,
+    letra: &str,
+    ligado: bool,
+    cor: Color32,
+    tamanho: egui::Vec2,
+) -> Button<'static> {
     let b = if ligado {
-        Button::new(RichText::new(letra).strong().color(Color32::BLACK)).fill(cor)
+        Button::new(
+            RichText::new(letra)
+                .strong()
+                .color(crate::cores::tinta_sobre(ctx, cor)),
+        )
+        .fill(cor)
     } else {
         Button::new(RichText::new(letra).weak())
     };
@@ -441,9 +462,9 @@ fn desenhar_exercicio(ui: &mut Ui, r: &mut EstadoRitmo) {
     ui.horizontal_wrapped(|ui| {
         for (d, j) in e.toques.iter().rev().take(16) {
             let cor = match j.cor() {
-                CorFeedback::Verde => VERDE,
-                CorFeedback::Ambar => AMBAR,
-                CorFeedback::Vermelho => VERMELHO,
+                CorFeedback::Verde => crate::cores::sucesso(ui.ctx()),
+                CorFeedback::Ambar => crate::cores::aviso(ui.ctx()),
+                CorFeedback::Vermelho => crate::cores::perigo(ui.ctx()),
             };
             ui.label(RichText::new(format!("{} {d:+.0} ms", j.texto())).color(cor));
         }

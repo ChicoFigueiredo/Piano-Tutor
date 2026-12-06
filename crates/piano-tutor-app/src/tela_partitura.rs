@@ -2908,11 +2908,11 @@ pub fn desenhar_corpo(
         ui.label(
             RichText::new(msg)
                 .strong()
-                .color(egui::Color32::from_rgb(232, 112, 106)),
+                .color(crate::cores::perigo(ui.ctx())),
         );
     }
     if let Some(msg) = &e.erro {
-        ui.label(RichText::new(msg).color(egui::Color32::from_rgb(232, 112, 106)));
+        ui.label(RichText::new(msg).color(crate::cores::perigo(ui.ctx())));
     }
     if let Some(msg) = &e.aviso {
         ui.label(RichText::new(msg).weak());
@@ -3646,7 +3646,7 @@ fn desenhar_selo_da_pratica_da_versao(ui: &mut Ui, e: &mut EstadoPartitura) {
                 pv.rotulo()
             ))
             .strong()
-            .color(egui::Color32::from_rgb(232, 112, 106))
+            .color(crate::cores::perigo(ui.ctx()))
         };
         ui.label(t);
     }
@@ -3802,7 +3802,7 @@ fn desenhar_versoes(ui: &mut Ui, e: &mut EstadoPartitura, som: &mut ServicoSom) 
                     "HIPÓTESE — não é o Gabarito oficial: a Versão {h} não foi aprovada."
                 ))
                 .strong()
-                .color(egui::Color32::from_rgb(232, 112, 106)),
+                .color(crate::cores::perigo(ui.ctx())),
             );
             if ui.button("Praticar como Hipótese").clicked() {
                 e.confirmar_pratica_como_hipotese(som);

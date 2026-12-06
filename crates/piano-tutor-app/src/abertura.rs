@@ -1,11 +1,14 @@
 //! Tela de abertura (splash): aparece por cima da janela ao abrir o app, mostra o nome, a versão
 //! e o que está carregando (SoundFont, MIDI) e some sozinha com um esmaecimento. Clique ou
 //! qualquer tecla fecha na hora. Desenhada só com o pintor do egui, sem imagem externa.
+//!
+//! **Cores de conteúdo (ADR-0019):** a abertura é a identidade visual do app (noite azulada e
+//! teclado estilizado), pintada antes de o tema importar; as cores são literais documentados.
 
 use crate::icones;
 use bancada_casca::egui::{
-    self, Align2, Color32, CornerRadius, FontFamily, FontId, Id, Mesh, Pos2, Rect, Stroke,
-    StrokeKind, pos2, vec2,
+    self, Align2, Color32, CornerRadius, FontId, Id, Mesh, Pos2, Rect, Stroke, StrokeKind, pos2,
+    vec2,
 };
 
 /// Tempo mínimo na tela, em segundos.
@@ -185,13 +188,15 @@ fn pintar(p: &egui::Painter, tela: Rect, a: f32, progresso: f32, status: &str, t
         Stroke::new(1.0, com_alfa(azul, a * 0.35)),
         StrokeKind::Outside,
     );
-    p.text(
-        marca.center() + vec2(0.0, 2.0),
-        Align2::CENTER_CENTER,
-        icones::glifo("piano"),
-        FontId::new(64.0, FontFamily::Proportional),
-        com_alfa(Color32::WHITE, a),
-    );
+    if let Some((g, fonte)) = icones::fonte_do_icone(p.ctx(), "piano", 64.0) {
+        p.text(
+            marca.center() + vec2(0.0, 2.0),
+            Align2::CENTER_CENTER,
+            g,
+            fonte,
+            com_alfa(Color32::WHITE, a),
+        );
+    }
 
     let y = marca.bottom() + 34.0;
     p.text(

@@ -6,13 +6,9 @@ use crate::som::{
     ConfigTeclado, EstadoSom, PROGRAMA_ACORDEON, PROGRAMA_ORGAO, PROGRAMA_PIANO, SF2_PADRAO,
     ServicoSom, Timbre,
 };
-use bancada_casca::egui::{self, Color32, RichText, ScrollArea, Slider, TextEdit, Ui};
+use bancada_casca::egui::{self, RichText, ScrollArea, Slider, TextEdit, Ui};
 use piano_tutor_core::NotaMidi;
 use piano_tutor_core::teclado::rotulo;
-
-const VERDE: Color32 = Color32::from_rgb(98, 200, 120);
-const AMBAR: Color32 = Color32::from_rgb(255, 214, 102);
-const PANICO_FUNDO: Color32 = Color32::from_rgb(178, 34, 34);
 
 /// Estado da tela (campos digitados).
 #[derive(Debug, Clone, PartialEq)]
@@ -101,9 +97,9 @@ pub fn desenhar_tela(ui: &mut Ui, som: &ServicoSom, t: &mut EstadoTimbres) -> Ve
 
 fn desenhar_estado(ui: &mut Ui, som: &ServicoSom, pedidos: &mut Vec<AcaoTimbres>) {
     let cor = if som.estado() == EstadoSom::Pronto {
-        VERDE
+        crate::cores::sucesso(ui.ctx())
     } else {
-        AMBAR
+        crate::cores::aviso(ui.ctx())
     };
     ui.horizontal(|ui| {
         ui.label(RichText::new(som.texto_status()).strong().color(cor));
@@ -118,13 +114,13 @@ fn desenhar_estado(ui: &mut Ui, som: &ServicoSom, pedidos: &mut Vec<AcaoTimbres>
         ui.label(RichText::new(d).weak());
     }
     if let Some(e) = som.erro_saida() {
-        ui.label(RichText::new(e).color(AMBAR));
+        ui.label(RichText::new(e).color(crate::cores::aviso(ui.ctx())));
         if som.caminho_sf2().is_some() && ui.button("Reabrir saída de áudio").clicked() {
             pedidos.push(AcaoTimbres::ReabrirSaida);
         }
     }
     if let Some(e) = som.erro_sf2() {
-        ui.label(RichText::new(e).color(AMBAR));
+        ui.label(RichText::new(e).color(crate::cores::aviso(ui.ctx())));
     }
 }
 
@@ -137,7 +133,9 @@ fn desenhar_soundfont(
     ui.label(RichText::new("SoundFont (.sf2)").strong());
     match som.caminho_sf2() {
         Some(c) => ui.label(format!("Em uso: {}", c.display())),
-        None => ui.label(RichText::new("Nenhum SoundFont em uso.").color(AMBAR)),
+        None => {
+            ui.label(RichText::new("Nenhum SoundFont em uso.").color(crate::cores::aviso(ui.ctx())))
+        }
     };
     ui.horizontal_wrapped(|ui| {
         let r = ui.add(
@@ -160,14 +158,14 @@ fn desenhar_soundfont(
         }
     });
     if let Some(texto) = &t.download_texto {
-        ui.label(RichText::new(texto).color(AMBAR));
+        ui.label(RichText::new(texto).color(crate::cores::aviso(ui.ctx())));
     }
     if let Some(f) = t.download_fracao {
-        ui.add(
-            egui::ProgressBar::new(f)
-                .show_percentage()
-                .desired_width(460.0),
-        );
+        ui.scope(|ui| {
+            ui.set_max_width(460.0);
+            bancada_casca::componentes::feedback::Progresso::novo("Baixando o SoundFont", Some(f))
+                .mostrar(ui);
+        });
     }
 }
 
@@ -216,7 +214,7 @@ fn desenhar_controles(
         }
     });
     if let Some(e) = &t.erro_timbre {
-        ui.label(RichText::new(e).color(AMBAR));
+        ui.label(RichText::new(e).color(crate::cores::aviso(ui.ctx())));
     }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
@@ -228,12 +226,13 @@ fn desenhar_controles(
         }
     });
     ui.add_space(6.0);
+    let (fundo, tinta) = crate::cores::destrutivo(ui.ctx());
     let panico = egui::Button::new(
         RichText::new("Pânico — cortar todo o som (Ctrl+.)")
             .strong()
-            .color(Color32::WHITE),
+            .color(tinta),
     )
-    .fill(PANICO_FUNDO)
+    .fill(fundo)
     .min_size(egui::vec2(320.0, 34.0));
     if ui
         .add(panico)

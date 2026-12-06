@@ -25,6 +25,7 @@ pub mod autosave;
 pub mod baixar_sf2;
 pub mod calibracao;
 pub mod chamada_app;
+pub mod cores;
 pub mod cursor_entrada;
 pub mod cursos;
 pub mod dados_usuario;

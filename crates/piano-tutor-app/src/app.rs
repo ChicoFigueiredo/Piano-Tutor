@@ -25,7 +25,8 @@ use crate::dedos::{NOMENCLATURAS, NomenclaturaDedos};
 use crate::espelho::EstadoEspelho;
 use crate::estado::{
     Efeito, EstadoApp, ROTA_ACORDES, ROTA_CALIBRACAO, ROTA_CURSOS, ROTA_EXERCICIOS, ROTA_GRAVACAO,
-    ROTA_MONITOR, ROTA_PARTITURA, ROTA_RITMOS, ROTA_TECLADO, ROTA_TIMBRES, TEMAS, VERSAO, ids,
+    ROTA_MONITOR, ROTA_PARTITURA, ROTA_RITMOS, ROTA_TECLADO, ROTA_TIMBRES, TEMA_PADRAO, VERSAO,
+    ids,
 };
 use crate::exercicios::EstadoExercicios;
 use crate::gravacao::EstadoGravacao;
@@ -156,6 +157,8 @@ pub struct AppPianoTutor {
     /// Som (F03): SoundFont, saída, timbre, volume e pânico.
     pub som: ServicoSom,
     baixador_sf2: Option<BaixadorSf2>,
+    /// SoundFont pedido em Timbres, lembrado na máquina só quando carregar sem erro.
+    sf2_a_lembrar: Option<PathBuf>,
     pub timbres: EstadoTimbres,
     /// Metrônomo, bateria e exercício de pulso.
     pub ritmo: EstadoRitmo,
@@ -274,6 +277,15 @@ impl AppPianoTutor {
             None => EstadoEspelho::novo(),
         };
         let banco = abrir_banco(pasta_dados.as_deref());
+        let mut d = d;
+        // O SoundFont escolhido nesta máquina vale sobre o padrão (a variável ainda manda).
+        let var_sf2 = std::env::var(crate::som::VAR_SF2).ok();
+        if var_sf2.as_deref().map(str::trim).is_none_or(str::is_empty)
+            && let Some(sf2) = banco.soundfont().filter(|c| Path::new(c).is_file())
+        {
+            d.som.carregar_sf2(sf2);
+            d.baixador_sf2 = None;
+        }
         let exibicao = PreferenciasExibicao::de_texto(&ler_secao(&banco, secoes::EXIBICAO));
         let mut estado = EstadoApp::novo();
         estado.definir_nomenclatura_dedos(exibicao.dedos);
@@ -289,7 +301,11 @@ impl AppPianoTutor {
         )));
         let mut monitor =
             EstadoMonitor::novo(d.fonte_midi, Arc::clone(&d.relogio), d.pasta_sessoes);
-        monitor.definir_porta_automatica(perfil.as_ref().map(|p| p.dispositivo.clone()));
+        // A porta escolhida nesta máquina; sem ela, a do teclado calibrado.
+        monitor.definir_porta_automatica(porta_inicial(
+            banco.porta_midi(),
+            perfil.as_ref().map(|p| p.dispositivo.clone()),
+        ));
         let professor = Professor::novo(Box::new(VozMuda::nova()), pasta_dados.as_deref());
         let mut cursos = EstadoCursos::novo(
             pasta_dados.clone(),
@@ -302,6 +318,7 @@ impl AppPianoTutor {
             monitor,
             som: d.som,
             baixador_sf2: d.baixador_sf2,
+            sf2_a_lembrar: None,
             timbres: EstadoTimbres::default(),
             ritmo: EstadoRitmo::novo(pasta_dados.clone()),
             acordes: EstadoAcordes::default(),
@@ -674,7 +691,7 @@ impl AppPianoTutor {
             .as_ref()
             .map(|p| p.tema.clone())
             .or_else(|| self.banco.ler(secoes::TEMA).ok().flatten())
-            .unwrap_or_else(|| TEMAS[0].id.to_owned());
+            .unwrap_or_else(|| TEMA_PADRAO.to_owned());
         vec![
             Pedido::Tema(tema),
             Pedido::Densidade(janela.as_ref().map(|p| p.densidade).unwrap_or_default()),
@@ -883,6 +900,7 @@ impl AppPianoTutor {
         self.encaminhar_simulacao();
         self.atualizar_download();
         self.som.atualizar();
+        self.lembrar_sf2_carregado();
         self.aplicar_preferencias();
         self.espelho.divisao = self.som.config_teclado().divisao;
         self.ritmo.atualizar(&mut self.som);
@@ -890,6 +908,26 @@ impl AppPianoTutor {
         self.partitura.atualizar(&mut self.som);
         self.conferir_desafio();
         self.atualizar_cursos();
+    }
+
+    /// O SoundFont pedido em Timbres vira o desta máquina só depois de carregar sem erro: uma
+    /// falha não apaga o último que funcionou.
+    fn lembrar_sf2_carregado(&mut self) {
+        let Some(pedido) = self.sf2_a_lembrar.as_deref() else {
+            return;
+        };
+        if self.som.carregando().is_some() {
+            return;
+        }
+        let carregou = self.som.erro_sf2().is_none() && self.som.caminho_sf2() == Some(pedido);
+        if carregou
+            && let Err(e) = self
+                .banco
+                .definir_soundfont(Some(&pedido.display().to_string()))
+        {
+            eprintln!("Piano Tutor: {e}");
+        }
+        self.sf2_a_lembrar = None;
     }
 
     /// Download do SF2 padrão: carrega quando termina e publica o progresso na tela Timbres.
@@ -1066,6 +1104,16 @@ impl AppPianoTutor {
         }
     }
 
+    /// A porta MIDI escolhida no Monitor vale para esta máquina (todos os perfis) e passa a
+    /// ser a da conexão automática.
+    fn lembrar_porta_midi(&mut self, porta: &str) {
+        if let Err(e) = self.banco.definir_porta_midi(Some(porta)) {
+            eprintln!("Piano Tutor: {e}");
+        }
+        self.monitor
+            .definir_porta_automatica(Some(porta.to_owned()));
+    }
+
     fn executar_timbres_sem_salvar(&mut self, pedidos: Vec<AcaoTimbres>) {
         for p in pedidos {
             match p {
@@ -1074,10 +1122,14 @@ impl AppPianoTutor {
                 }
                 AcaoTimbres::CarregarSf2(caminho) => {
                     self.timbres.erro_timbre = None;
+                    self.sf2_a_lembrar = Some(PathBuf::from(&caminho));
                     self.som.carregar_sf2(caminho);
                 }
                 AcaoTimbres::UsarPadrao => {
                     self.timbres.erro_timbre = None;
+                    if let Err(e) = self.banco.definir_soundfont(None) {
+                        eprintln!("Piano Tutor: {e}");
+                    }
                     self.usar_sf2_padrao();
                 }
                 AcaoTimbres::Timbre { banco, programa } => {
@@ -1180,7 +1232,7 @@ fn seletor_dedos(
     let mut escolhida = atual;
     ui.vertical(|ui| {
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(crate::icones::glifo("dedos")).size(18.0))
+            ui.label(crate::icones::icone(ui.ctx(), "dedos").size(18.0))
                 .on_hover_text("Como o dedo aparece nas bolinhas do teclado");
             egui::ComboBox::from_id_salt("piano.seletor-dedos")
                 .width(if compacto { 96.0 } else { 112.0 })
@@ -1208,6 +1260,11 @@ fn seletor_dedos(
 
 /// Abre o banco de perfis na pasta de dados (importando os `.txt` antigos na primeira vez);
 /// sem pasta ou com erro, um banco na memória (o app funciona, só não guarda).
+/// Porta da conexão automática ao abrir: a escolhida nesta máquina vence a do teclado calibrado.
+fn porta_inicial(da_maquina: Option<String>, da_calibracao: Option<String>) -> Option<String> {
+    da_maquina.or(da_calibracao)
+}
+
 fn abrir_banco(pasta: Option<&Path>) -> BancoPreferencias {
     let aberto = pasta.map(|p| {
         BancoPreferencias::abrir(&p.join(ARQUIVO_BANCO)).and_then(|b| {
@@ -1280,7 +1337,8 @@ fn seletor_mapa_dedos(ui: &mut egui::Ui, atual: Option<u8>) -> Option<Option<u8>
 /// Configuração da casca: título, tokens, temas e tema inicial.
 pub fn config() -> ConfigCasca {
     let mut config = ConfigCasca::nova(TITULO, TOKENS_JSON, TEMAS_JSON);
-    config.tema_inicial = TEMAS[0].id.to_owned();
+    config.tema_inicial = TEMA_PADRAO.to_owned();
+    // Ícones de interface do catálogo da Bancada; os de música são glifos do app por cima.
     config.icones = crate::icones::familia();
     // Bravura (SMuFL, OFL-1.1): o dedilhado da partitura usa seus glifos (ADR-0018, ticket 19).
     config.definicoes_de_fontes = Some(crate::partitura_visual::bravura::fontes_com_bravura());
@@ -1441,7 +1499,11 @@ impl AppCasca for AppPianoTutor {
             ROTA_REVISAO => tela_revisao::desenhar_tela(ui, &mut self.revisao, &mut self.som),
             ROTA_TECLADO => tela_espelho::desenhar_tela(ui, &mut self.espelho),
             ROTA_MONITOR => {
-                tela_monitor::desenhar_tela(ui, &mut self.monitor);
+                for pedido in tela_monitor::desenhar_tela(ui, &mut self.monitor) {
+                    if let crate::monitor::AcaoMonitor::Escolher(porta) = pedido {
+                        self.lembrar_porta_midi(&porta);
+                    }
+                }
             }
             ROTA_TIMBRES => {
                 let pedidos = tela_timbres::desenhar_tela(ui, &self.som, &mut self.timbres);
@@ -1588,7 +1650,7 @@ impl AppCasca for AppPianoTutor {
         if !compacto {
             let (novo, soltou) = ui
                 .horizontal(|ui| {
-                    ui.label(crate::icones::glifo("volume"));
+                    ui.label(crate::icones::icone(ui.ctx(), "volume"));
                     seletor_instrumento::volume(ui, self.som.volume(), 200.0)
                 })
                 .inner;
@@ -1696,7 +1758,7 @@ impl AppCasca for AppPianoTutor {
         let atual = self.banco.ler(secoes::TEMA).ok().flatten();
         let fabrica = self.banco.ativo().is_ok_and(|p| p.de_fabrica);
         // No de fábrica, o tema padrão não é mudança.
-        let padrao = fabrica && atual.is_none() && preferencias.tema == TEMAS[0].id;
+        let padrao = fabrica && atual.is_none() && preferencias.tema == TEMA_PADRAO;
         if !padrao && atual.as_deref() != Some(preferencias.tema.as_str()) {
             let tema = preferencias.tema.clone();
             self.gravar_secao(secoes::TEMA, &tema);
@@ -1903,7 +1965,7 @@ mod testes {
         let dados = tempfile::tempdir().expect("dados");
         {
             let mut a = app_em(dados.path());
-            a.gravar_secao(secoes::TEMA, TEMAS[1].id);
+            a.gravar_secao(secoes::TEMA, "executivo");
         }
         let (mut c, ctx) = abrir_como_o_executavel(dados.path());
         for i in 0..4 {
@@ -2419,6 +2481,43 @@ mod testes {
     }
 
     #[test]
+    fn soundfont_so_e_lembrado_quando_carrega_e_falha_nao_apaga_o_ultimo_bom() {
+        let mut b = bancada();
+        let bom = crate::som::apoio_testes::sf2_sintetico_em_arquivo("lembrar-bom.sf2");
+        b.app
+            .executar_timbres(vec![AcaoTimbres::CarregarSf2(bom.display().to_string())]);
+        assert_eq!(
+            b.app.banco.soundfont(),
+            None,
+            "ainda carregando: nada lembrado"
+        );
+        assert!(b.app.som.aguardar_carregamento(Duration::from_secs(10)));
+        b.app.tick();
+        assert_eq!(b.app.banco.soundfont(), Some(bom.display().to_string()));
+        let lixo = crate::som::apoio_testes::arquivo_com("lembrar-lixo.sf2", b"nao e sf2");
+        b.app
+            .executar_timbres(vec![AcaoTimbres::CarregarSf2(lixo.display().to_string())]);
+        assert!(b.app.som.aguardar_carregamento(Duration::from_secs(10)));
+        b.app.tick();
+        assert!(b.app.som.erro_sf2().is_some());
+        assert_eq!(
+            b.app.banco.soundfont(),
+            Some(bom.display().to_string()),
+            "a falha não sobrescreve o último que funcionou"
+        );
+    }
+
+    #[test]
+    fn porta_midi_da_maquina_vence_a_da_calibracao() {
+        let m = || Some("Casio USB-MIDI".to_owned());
+        let c = || Some("USB AudioDevice MIDI 1".to_owned());
+        assert_eq!(porta_inicial(m(), c()), m());
+        assert_eq!(porta_inicial(None, c()), c());
+        assert_eq!(porta_inicial(m(), None), m());
+        assert_eq!(porta_inicial(None, None), None);
+    }
+
+    #[test]
     fn troca_de_preset_pela_tela_e_sf2_invalido_pela_tela_nao_derrubam() {
         let mut b = bancada();
         b.app.executar_timbres(vec![AcaoTimbres::Timbre {
@@ -2445,9 +2544,19 @@ mod testes {
             "som anterior continua"
         );
         assert!(b.app.som.erro_sf2().is_some());
+        b.app.tick();
+        assert_eq!(
+            b.app.banco.soundfont(),
+            None,
+            "SoundFont que falhou não fica lembrado"
+        );
         b.app
             .executar_timbres(vec![AcaoTimbres::CarregarSf2(String::new())]);
         assert!(b.app.timbres.erro_timbre.is_some());
+        // A porta MIDI escolhida também é da máquina e vira a da conexão automática.
+        b.app.lembrar_porta_midi("Casio USB-MIDI");
+        assert_eq!(b.app.banco.porta_midi().as_deref(), Some("Casio USB-MIDI"));
+        assert_eq!(b.app.monitor.porta_automatica(), Some("Casio USB-MIDI"));
     }
 
     #[test]
@@ -2620,12 +2729,15 @@ mod testes {
     }
 
     #[test]
-    fn catalogo_de_temas_do_app_bate_com_a_lista_do_estado() {
-        let catalogo = CatalogoDeTemas::ler(TOKENS_JSON, TEMAS_JSON).expect("tokens e temas");
-        let do_json: Vec<&str> = catalogo.temas().iter().map(|t| t.id.as_str()).collect();
-        let do_estado: Vec<&str> = TEMAS.iter().map(|t| t.id).collect();
-        assert_eq!(do_json, do_estado);
-        assert!(do_json.len() >= 2);
+    fn a_lista_de_temas_do_estado_e_o_catalogo_da_casca() {
+        let mut c = casca();
+        let do_estado: Vec<&str> = crate::estado::temas().iter().map(|t| t.id).collect();
+        // Todo tema da lista do app existe no catálogo da casca (a casca o aplica).
+        for id in &do_estado {
+            c.definir_aparencia(Some(id), None, None);
+            assert_eq!(c.tema().tema.id, *id);
+        }
+        assert_eq!(do_estado.len(), 18, "10 do Design System e 8 do Piano");
     }
 
     #[test]
@@ -2710,7 +2822,7 @@ mod testes {
         assert_eq!(c.app.estado.tema_atual().id, "executivo");
         assert_eq!(c.app.estado.textos_de_status()[2], "Tema: Executivo");
 
-        for _ in 0..(TEMAS.len() - 1) {
+        for _ in 0..(crate::estado::temas().len() - 1) {
             apertar(&mut c, &ctx, Key::T, Modifiers::COMMAND);
         }
         assert_eq!(c.tema().tema.id, "grafite", "volta ao primeiro");
@@ -2721,7 +2833,8 @@ mod testes {
     fn desenha_em_todos_os_temas_e_modos_do_ribbon_sem_panico() {
         let mut c = casca();
         let ctx = Context::default();
-        for tema in TEMAS {
+        // Fumaça: todos os temas do catálogo da casca (Design System e compatibilidade).
+        for tema in crate::estado::temas() {
             for modo in [
                 ModoRibbon::Classico,
                 ModoRibbon::Simples,

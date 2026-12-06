@@ -24,11 +24,8 @@ use piano_tutor_core::NotaMidi;
 use piano_tutor_core::ritmo::{BPM_MAX, BPM_MIN};
 use std::time::Duration;
 
-const VERDE: Color32 = Color32::from_rgb(70, 200, 110);
-const VERMELHO: Color32 = Color32::from_rgb(235, 100, 100);
 /// Quantos erros a tela lista de uma vez.
 const MAX_ERROS_NA_TELA: usize = 8;
-const AMARELO: Color32 = Color32::from_rgb(230, 190, 70);
 
 /// Cor do Tom do feedback, pedida ao Tema ativo da casca (sucesso, perigo, aviso).
 /// `Neutro` mantém a cor padrão do texto.
@@ -410,7 +407,11 @@ fn desenhar_seletores(ui: &mut Ui, e: &mut EstadoExercicios) {
         .weak(),
     );
     for erro in &e.erros_carga {
-        ui.label(RichText::new(format!("[!] {erro}")).color(AMARELO).small());
+        ui.label(
+            RichText::new(format!("[!] {erro}"))
+                .color(crate::cores::aviso(ui.ctx()))
+                .small(),
+        );
     }
 }
 
@@ -482,13 +483,17 @@ fn desenhar_ficha(ui: &mut Ui, e: &EstadoExercicios, dedos: crate::dedos::Nomenc
                 ui.label(RichText::new(chips.join("  ·  ")).small());
                 match l.situacao {
                     Situacao::Aprovada => {
-                        ui.label(RichText::new("Conteúdo aprovado").small().color(VERDE));
+                        ui.label(
+                            RichText::new("Conteúdo aprovado")
+                                .small()
+                                .color(crate::cores::sucesso(ui.ctx())),
+                        );
                     }
                     Situacao::Proposta => {
                         ui.label(
                             RichText::new("Proposta: aguardando sua revisão")
                                 .small()
-                                .color(AMARELO),
+                                .color(crate::cores::aviso(ui.ctx())),
                         )
                         .on_hover_text(
                             "Lição escrita a partir de fontes públicas e ainda não revisada. \
@@ -553,7 +558,7 @@ fn desenhar_sequencia(ui: &mut Ui, e: &EstadoExercicios, ex: &Exercicio) {
                 format!("{} ({})", p.legenda, nomes(&p.notas))
             };
             let texto = if feito {
-                RichText::new(format!("[OK] {nome}")).color(VERDE)
+                RichText::new(format!("[OK] {nome}")).color(crate::cores::sucesso(ui.ctx()))
             } else if atual {
                 RichText::new(format!("> {nome}")).strong()
             } else {
@@ -591,7 +596,7 @@ fn desenhar_execucao(
             RichText::new(format!("[OK] Concluído: {total} de {total} passos"))
                 .size(22.0)
                 .strong()
-                .color(VERDE),
+                .color(crate::cores::sucesso(ui.ctx())),
         );
     } else {
         let alvo = if ex.de_ouvido() && !e.config.mostrar_dica {
@@ -607,7 +612,12 @@ fn desenhar_execucao(
                     .size(16.0)
                     .strong(),
             );
-            ui.label(RichText::new(alvo).size(26.0).strong().color(VERDE));
+            ui.label(
+                RichText::new(alvo)
+                    .size(26.0)
+                    .strong()
+                    .color(crate::cores::sucesso(ui.ctx())),
+            );
             if let Some(p) = e.passo_atual()
                 && !p.legenda.is_empty()
                 && (!ex.de_ouvido() || e.config.mostrar_dica)
@@ -762,7 +772,12 @@ fn desenhar_andamento_do_treino(ui: &mut Ui, t: &TreinoAndamento, aproveitamento
                 .map_or(String::new(), |n| format!(" de {n}"));
             ui.label(RichText::new(format!("Acorde {}{total}", vaga + 1)).weak());
             if let Some(i) = t.atual() {
-                ui.label(RichText::new(&i.rotulo).size(48.0).strong().color(VERDE));
+                ui.label(
+                    RichText::new(&i.rotulo)
+                        .size(48.0)
+                        .strong()
+                        .color(crate::cores::sucesso(ui.ctx())),
+                );
                 if !i.detalhe.is_empty() {
                     ui.label(RichText::new(&i.detalhe).size(16.0));
                 }
@@ -774,14 +789,14 @@ fn desenhar_andamento_do_treino(ui: &mut Ui, t: &TreinoAndamento, aproveitamento
             let (texto, cor) = match aproveitamento {
                 Some(a) if a >= crate::exercicios::APROVEITAMENTO_TREINO => (
                     format!("[OK] Terminou: aproveitamento de {a}%. Exercício concluído."),
-                    Some(VERDE),
+                    Some(crate::cores::sucesso(ui.ctx())),
                 ),
                 Some(a) => (
                     format!(
                         "[!] Terminou: aproveitamento de {a}%. Para concluir, faça pelo menos {}%; tente de novo.",
                         crate::exercicios::APROVEITAMENTO_TREINO
                     ),
-                    Some(AMARELO),
+                    Some(crate::cores::aviso(ui.ctx())),
                 ),
                 None => ("Terminou: nenhum acorde para conferir.".to_owned(), None),
             };
@@ -958,7 +973,7 @@ fn desenhar_progresso(ui: &mut Ui, e: &mut EstadoExercicios) {
         if e.confirmar_apagar {
             ui.label(
                 RichText::new("Apagar todo o progresso? Não dá para desfazer.")
-                    .color(VERMELHO)
+                    .color(crate::cores::perigo(ui.ctx()))
                     .strong(),
             );
             if ui.button("Sim, apagar").clicked() {
