@@ -408,7 +408,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 [[package]]
 name = "bancada-armazem"
 version = "2.0.2"
-source = "git+https://github.com/ChicoFigueiredo/bancada?rev=5cbef79b0ff2bce77602673289ea197c700423ac#5cbef79b0ff2bce77602673289ea197c700423ac"
+source = "git+https://github.com/ChicoFigueiredo/bancada?tag=v2.0.2#8c818e0dac49f136554b1319b8fad7f7e767aeb8"
 dependencies = [
  "rusqlite",
  "serde",
@@ -418,7 +418,7 @@ dependencies = [
 [[package]]
 name = "bancada-casca"
 version = "2.0.2"
-source = "git+https://github.com/ChicoFigueiredo/bancada?rev=5cbef79b0ff2bce77602673289ea197c700423ac#5cbef79b0ff2bce77602673289ea197c700423ac"
+source = "git+https://github.com/ChicoFigueiredo/bancada?tag=v2.0.2#8c818e0dac49f136554b1319b8fad7f7e767aeb8"
 dependencies = [
  "arboard",
  "bancada-design",
@@ -441,7 +441,7 @@ dependencies = [
 [[package]]
 name = "bancada-design"
 version = "2.0.2"
-source = "git+https://github.com/ChicoFigueiredo/bancada?rev=5cbef79b0ff2bce77602673289ea197c700423ac#5cbef79b0ff2bce77602673289ea197c700423ac"
+source = "git+https://github.com/ChicoFigueiredo/bancada?tag=v2.0.2#8c818e0dac49f136554b1319b8fad7f7e767aeb8"
 dependencies = [
  "serde",
  "serde_json",
@@ -450,7 +450,7 @@ dependencies = [
 [[package]]
 name = "bancada-preferencias"
 version = "2.0.2"
-source = "git+https://github.com/ChicoFigueiredo/bancada?rev=5cbef79b0ff2bce77602673289ea197c700423ac#5cbef79b0ff2bce77602673289ea197c700423ac"
+source = "git+https://github.com/ChicoFigueiredo/bancada?tag=v2.0.2#8c818e0dac49f136554b1319b8fad7f7e767aeb8"
 dependencies = [
  "bancada-armazem",
  "js-sys",
@@ -467,7 +467,7 @@ dependencies = [
 [[package]]
 name = "bancada-unicode"
 version = "2.0.2"
-source = "git+https://github.com/ChicoFigueiredo/bancada?rev=5cbef79b0ff2bce77602673289ea197c700423ac#5cbef79b0ff2bce77602673289ea197c700423ac"
+source = "git+https://github.com/ChicoFigueiredo/bancada?tag=v2.0.2#8c818e0dac49f136554b1319b8fad7f7e767aeb8"
 dependencies = [
  "miniz_oxide 0.8.9",
  "serde",
@@ -1066,7 +1066,7 @@ version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab8ecd87370524b461f8557c119c405552c396ed91fc0a8eec68679eab26f94a"
 dependencies = [
- "libloading 0.8.9",
+ "libloading 0.7.4",
 ]
 
 [[package]]
