@@ -165,6 +165,22 @@ pub const MAPA_PC: [(Key, u8, &str); 17] = [
     (Key::Semicolon, 16, ";"),
 ];
 
+/// Número 1…9 de uma tecla da fileira de cima (os números escolhem a oitava do teclado do PC).
+pub fn numero_da_tecla(tecla: Key) -> Option<usize> {
+    const NUMEROS: [Key; 9] = [
+        Key::Num1,
+        Key::Num2,
+        Key::Num3,
+        Key::Num4,
+        Key::Num5,
+        Key::Num6,
+        Key::Num7,
+        Key::Num8,
+        Key::Num9,
+    ];
+    NUMEROS.iter().position(|k| *k == tecla).map(|i| i + 1)
+}
+
 /// Dó (múltiplo de 12) da oitava-base do teclado do PC no início: o Dó central.
 pub const BASE_PC_INICIAL: u8 = 60;
 
@@ -220,6 +236,8 @@ pub struct EstadoEspelho {
     nota_do_mouse: Option<NotaMidi>,
     notas_do_pc: Vec<(Key, NotaMidi)>,
     base_pc: u8,
+    /// Ajuda do teclado do PC (F1) aberta.
+    pub ajuda_aberta: bool,
     erro: Option<String>,
     /// Eventos da simulação já aplicados, à espera do app levá-los ao som.
     simulados: Vec<EventoTecla>,
@@ -280,6 +298,7 @@ impl EstadoEspelho {
             nota_do_mouse: None,
             notas_do_pc: Vec::new(),
             base_pc: BASE_PC_INICIAL,
+            ajuda_aberta: false,
             erro: None,
             simulados: Vec::new(),
             ultimo_desenho: None,
@@ -544,11 +563,87 @@ impl EstadoEspelho {
             .map(|(_, _, letra)| *letra)
     }
 
-    /// Tecla do PC apertada (sem repetição automática). Z/X descem/sobem a oitava-base.
+    /// Dós da faixa do teclado da tela, do mais grave ao mais agudo: as oitavas-base que o
+    /// teclado do PC pode usar (1 = primeiro Dó, 2 = segundo…).
+    pub fn dos_da_faixa(&self) -> Vec<u8> {
+        let t = self.teclado();
+        (t.nota_mais_grave()..=t.nota_mais_aguda())
+            .filter(|n| n % 12 == 0)
+            .collect()
+    }
+
+    /// Posição (1, 2, 3…) da oitava-base atual entre os Dós da faixa, se ela é um deles.
+    pub fn numero_da_oitava_pc(&self) -> Option<usize> {
+        self.dos_da_faixa()
+            .iter()
+            .position(|d| *d == self.base_pc)
+            .map(|i| i + 1)
+    }
+
+    /// Número (1, 2, 3…) que leva a oitava-base ao Dó central (MIDI 60), se ele está na faixa.
+    pub fn numero_do_do_central(&self) -> Option<usize> {
+        self.dos_da_faixa()
+            .iter()
+            .position(|d| *d == BASE_PC_INICIAL)
+            .map(|i| i + 1)
+    }
+
+    /// Menor e maior oitava-base úteis: ao menos uma tecla do mapa cai dentro da faixa.
+    fn limites_base_pc(&self) -> (u8, u8) {
+        let t = self.teclado();
+        let maior_desloc = MAPA_PC.iter().map(|(_, s, _)| *s).max().unwrap_or(0);
+        let min = t
+            .nota_mais_grave()
+            .saturating_sub(maior_desloc)
+            .div_ceil(12)
+            * 12;
+        let max = t.nota_mais_aguda() / 12 * 12;
+        (min, max.max(min))
+    }
+
+    /// Nenhuma tecla do PC toca dentro da faixa na oitava-base atual (ex.: faixa mudou).
+    pub fn oitava_pc_fora_da_faixa(&self) -> bool {
+        let t = self.teclado();
+        !MAPA_PC.iter().any(|(_, s, _)| {
+            let n = u16::from(self.base_pc) + u16::from(*s);
+            (u16::from(t.nota_mais_grave())..=u16::from(t.nota_mais_aguda())).contains(&n)
+        })
+    }
+
+    /// Volta a oitava-base do teclado do PC ao Dó central (ou ao Dó útil mais próximo).
+    pub fn resetar_oitava_pc(&mut self) {
+        let (min, max) = self.limites_base_pc();
+        self.base_pc = BASE_PC_INICIAL.clamp(min, max);
+        self.erro = None;
+    }
+
+    /// Põe a oitava-base no n-ésimo Dó da faixa (1 = o mais grave). Fora disso, nada muda.
+    pub fn escolher_oitava_pc(&mut self, numero: usize) -> bool {
+        let dos = self.dos_da_faixa();
+        match numero.checked_sub(1).and_then(|i| dos.get(i)) {
+            Some(d) => {
+                self.base_pc = *d;
+                self.erro = None;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Tecla do PC apertada (sem repetição automática). Z/X descem/sobem a oitava-base (sem
+    /// sair da faixa), 1…9 escolhem o Dó da faixa onde a fileira A começa e 0 volta ao Dó
+    /// central.
     pub fn pc_apertou(&mut self, tecla: Key) {
+        let (min, max) = self.limites_base_pc();
         match tecla {
-            Key::Z => self.base_pc = self.base_pc.saturating_sub(12).max(12),
-            Key::X => self.base_pc = (self.base_pc + 12).min(108),
+            Key::Z => self.base_pc = self.base_pc.saturating_sub(12).clamp(min, max),
+            Key::X => self.base_pc = (self.base_pc + 12).clamp(min, max),
+            Key::Num0 => self.resetar_oitava_pc(),
+            _ if numero_da_tecla(tecla).is_some() => {
+                if let Some(n) = numero_da_tecla(tecla) {
+                    self.escolher_oitava_pc(n);
+                }
+            }
             _ => {
                 if self.notas_do_pc.iter().any(|(k, _)| *k == tecla) {
                     return;
@@ -989,14 +1084,49 @@ mod testes {
             0,
             "soltou a nota de 60, não a de 72"
         );
+        // Faixa padrão 36–96: a oitava não sai de onde alguma tecla do PC ainda toca.
         for _ in 0..20 {
             e.pc_apertou(Key::Z);
         }
-        assert_eq!(e.base_pc(), 12);
+        assert_eq!(e.base_pc(), 24);
+        assert!(!e.oitava_pc_fora_da_faixa());
         for _ in 0..20 {
             e.pc_apertou(Key::X);
         }
-        assert_eq!(e.base_pc(), 108);
+        assert_eq!(e.base_pc(), 96);
+        assert!(!e.oitava_pc_fora_da_faixa());
+        e.pc_apertou(Key::A);
+        assert!(e.teclas().esta_ligada(n(96)), "A toca o último Dó");
+    }
+
+    #[test]
+    fn numeros_escolhem_o_do_da_faixa_e_zero_volta_ao_central() {
+        let mut e = EstadoEspelho::novo();
+        assert_eq!(e.dos_da_faixa(), vec![36, 48, 60, 72, 84, 96]);
+        assert_eq!(e.numero_do_do_central(), Some(3));
+        e.pc_apertou(Key::Num1);
+        assert_eq!(e.base_pc(), 36);
+        assert_eq!(e.numero_da_oitava_pc(), Some(1));
+        e.pc_apertou(Key::Num6);
+        assert_eq!(e.base_pc(), 96);
+        e.pc_apertou(Key::Num9); // não há 9º Dó: nada muda
+        assert_eq!(e.base_pc(), 96);
+        e.pc_apertou(Key::Num0);
+        assert_eq!(e.base_pc(), 60);
+        assert_eq!(e.teclas().quantidade(), 0, "números não tocam notas");
+    }
+
+    #[test]
+    fn oitava_fora_da_faixa_e_detectada_e_resetada() {
+        let mut e = EstadoEspelho::novo();
+        e.base_pc = 108; // como antes da trava (X demais)
+        assert!(e.oitava_pc_fora_da_faixa());
+        e.pc_apertou(Key::G);
+        assert!(e.erro().is_some());
+        e.resetar_oitava_pc();
+        assert!(!e.oitava_pc_fora_da_faixa());
+        assert_eq!(e.base_pc(), 60);
+        assert!(e.erro().is_none());
     }
 
     #[test]
@@ -1005,8 +1135,8 @@ mod testes {
         for _ in 0..20 {
             e.pc_apertou(Key::X);
         }
-        e.pc_apertou(Key::Semicolon); // 108 + 16 = 124: MIDI válido, fora da faixa do teclado
-        e.pc_apertou(Key::P); // 123
+        e.pc_apertou(Key::Semicolon); // 96 + 16 = 112: MIDI válido, fora da faixa do teclado
+        e.pc_apertou(Key::P); // 111
         assert_eq!(e.teclas().quantidade(), 0);
         assert!(e.erro().is_some());
     }

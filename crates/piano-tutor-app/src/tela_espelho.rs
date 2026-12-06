@@ -6,7 +6,8 @@
 //! ganha contorno grosso e uma marca de forma própria (círculo na branca, losango na preta).
 
 use crate::espelho::{
-    EstadoEspelho, ResumoDesenho, ZOOM_MAX, ZOOM_MIN, geometria, texto_frequencia,
+    BASE_PC_INICIAL, EstadoEspelho, MAPA_PC, ResumoDesenho, ZOOM_MAX, ZOOM_MIN, geometria,
+    texto_frequencia,
 };
 use crate::roda_bend::{BEND_MAX, PONTOS_POR_ENTALHE, UNIDADES_POR_SEMITOM, texto_bend};
 use crate::teclado_visual::{
@@ -15,7 +16,7 @@ use crate::teclado_visual::{
 };
 use bancada_casca::egui::containers::scroll_area;
 use bancada_casca::egui::{
-    self, CornerRadius, Event, Frame, Margin, RichText, ScrollArea, Sense, Slider, Stroke, Ui,
+    self, CornerRadius, Event, Frame, Key, Margin, RichText, ScrollArea, Sense, Slider, Stroke, Ui,
 };
 use piano_tutor_core::NotaMidi;
 use piano_tutor_core::teclado::{Acidente, ConfigNomes, ConvencaoOitava, Idioma, rotulo};
@@ -40,6 +41,7 @@ pub fn desenhar_tela(ui: &mut Ui, e: &mut EstadoEspelho) {
             ui.add_space(8.0);
             desenhar_painel(ui, e);
         });
+    desenhar_ajuda(ui.ctx(), e);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -66,9 +68,17 @@ fn processar_teclado_do_pc(ui: &Ui, e: &mut EstadoEspelho) {
         else {
             continue;
         };
+        let sem_modificador = !modifiers.command && !modifiers.alt && !modifiers.ctrl;
         if !pressed {
             e.pc_soltou(key); // soltar é sempre tratado, mesmo com modificador ou texto
-        } else if !repeat && !digitando && !modifiers.command && !modifiers.alt && !modifiers.ctrl {
+        } else if repeat {
+            // Repetição automática não toca de novo nem alterna a ajuda.
+        } else if key == Key::F1 && sem_modificador {
+            // F1 sozinho: ajuda do teclado do PC (Ctrl+F1 continua com o Ribbon).
+            e.ajuda_aberta = !e.ajuda_aberta;
+        } else if key == Key::Escape && e.ajuda_aberta {
+            e.ajuda_aberta = false;
+        } else if !digitando && sem_modificador {
             e.pc_apertou(key);
         }
     }
@@ -79,7 +89,7 @@ fn processar_teclado_do_pc(ui: &Ui, e: &mut EstadoEspelho) {
 // ---------------------------------------------------------------------------------------------
 
 /// Desenha os avisos e diz se o de simulação apareceu.
-fn desenhar_avisos(ui: &mut Ui, e: &EstadoEspelho) -> bool {
+fn desenhar_avisos(ui: &mut Ui, e: &mut EstadoEspelho) -> bool {
     let mut simulacao = false;
     if let Some(aviso) = e.aviso_simulacao() {
         simulacao = true;
@@ -113,11 +123,151 @@ fn desenhar_avisos(ui: &mut Ui, e: &EstadoEspelho) -> bool {
                 ui.label(RichText::new(aviso).color(crate::cores::aviso(ui.ctx())));
             });
     }
-    if let Some(erro) = e.erro() {
+    if simulacao {
         ui.add_space(4.0);
-        ui.label(RichText::new(erro).color(crate::cores::aviso(ui.ctx())));
+        desenhar_linha_do_pc(ui, e);
+    }
+    if let Some(erro) = e.erro().map(str::to_owned) {
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(erro).color(crate::cores::aviso(ui.ctx())));
+            if simulacao && e.base_pc() != BASE_PC_INICIAL && botao_voltar(ui) {
+                e.resetar_oitava_pc();
+            }
+        });
     }
     simulacao
+}
+
+fn botao_voltar(ui: &mut Ui) -> bool {
+    ui.button("Voltar ao Dó central (0)")
+        .on_hover_text("A fileira A S D F… volta a começar no Dó central (MIDI 60)")
+        .clicked()
+}
+
+/// Onde o teclado do PC está tocando agora, e como mudar. Fora da faixa, vira aviso com reset.
+fn desenhar_linha_do_pc(ui: &mut Ui, e: &mut EstadoEspelho) {
+    let base = NotaMidi::nova(e.base_pc()).map(|n| rotulo(n, e.nomes));
+    let dos = e.dos_da_faixa().len();
+    let central = e
+        .numero_do_do_central()
+        .map(|c| format!(" · {c} = Dó central"))
+        .unwrap_or_default();
+    let posicao = e
+        .numero_da_oitava_pc()
+        .map(|i| format!(" (oitava {i} de {dos})"))
+        .unwrap_or_default();
+    let texto = format!(
+        "Teclado do notebook: a tecla A toca {}{posicao}. Z/X descem/sobem a oitava · \
+         1–{dos} escolhem o Dó{central} · 0 volta ao Dó central · F1 ajuda",
+        base.unwrap_or_else(|| "?".into()),
+    );
+    ui.horizontal_wrapped(|ui| {
+        if e.oitava_pc_fora_da_faixa() {
+            ui.label(
+                RichText::new(format!(
+                    "Nenhuma tecla do notebook alcança o teclado nesta oitava. {texto}"
+                ))
+                .color(crate::cores::aviso(ui.ctx())),
+            );
+            if botao_voltar(ui) {
+                e.resetar_oitava_pc();
+            }
+        } else {
+            ui.label(RichText::new(texto).weak());
+        }
+        if ui.small_button("Ajuda (F1)").clicked() {
+            e.ajuda_aberta = true;
+        }
+    });
+}
+
+/// Janela de ajuda do teclado do PC (F1): mapa das teclas, oitavas, reset e faixa MIDI.
+fn desenhar_ajuda(ctx: &egui::Context, e: &mut EstadoEspelho) {
+    if !e.ajuda_aberta {
+        return;
+    }
+    let mut aberta = true;
+    let mut resetar = false;
+    egui::Window::new("Ajuda do teclado do notebook (F1)")
+        .open(&mut aberta)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(520.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .show(ctx, |ui| {
+            ui.label(
+                "No modo simulação, o teclado do notebook toca como um piano. \
+                 A fileira do meio são as teclas brancas; a de cima, as pretas.",
+            );
+            ui.add_space(6.0);
+            egui::Grid::new("ajuda-mapa-pc")
+                .striped(true)
+                .spacing(egui::vec2(10.0, 4.0))
+                .show(ui, |ui| {
+                    ui.strong("Tecla");
+                    ui.strong("Toca agora");
+                    ui.strong("Tecla");
+                    ui.strong("Toca agora");
+                    ui.end_row();
+                    for par in MAPA_PC.chunks(2) {
+                        for (tecla, _, letra) in par {
+                            ui.monospace(*letra);
+                            let nome = e
+                                .nota_da_tecla_pc(*tecla)
+                                .map(|n| format!("{} (MIDI {})", rotulo(n, e.nomes), n.numero()))
+                                .unwrap_or_else(|| "—".into());
+                            ui.label(nome);
+                        }
+                        ui.end_row();
+                    }
+                });
+            ui.add_space(6.0);
+            let dos = e.dos_da_faixa();
+            let lista = dos
+                .iter()
+                .enumerate()
+                .filter_map(|(i, d)| {
+                    NotaMidi::nova(*d).map(|n| format!("{} = {}", i + 1, rotulo(n, e.nomes)))
+                })
+                .collect::<Vec<_>>()
+                .join(" · ");
+            ui.label(RichText::new("Mudar de oitava").strong());
+            ui.label("Z desce e X sobe uma oitava (param no limite do teclado da tela).");
+            ui.label(format!(
+                "Números escolhem em qual Dó a tecla A começa: {lista}."
+            ));
+            ui.label("0 volta ao Dó central (MIDI 60).");
+            ui.add_space(6.0);
+            let t = e.teclado();
+            ui.label(RichText::new("Faixa").strong());
+            ui.label(format!(
+                "O teclado da tela vai do MIDI {} ao {}. Nota fora disso aparece como \
+                 \"fora da faixa\" e não soa.",
+                t.nota_mais_grave(),
+                t.nota_mais_aguda()
+            ));
+            ui.add_space(6.0);
+            ui.label(RichText::new("Quando não toca").strong());
+            ui.label(
+                "Com Ctrl ou Alt apertados as teclas não tocam. Se um campo de texto \
+                 estiver com o cursor (por exemplo, a busca de instrumento aberta), as letras \
+                 vão para o campo: clique no teclado da tela ou aperte Esc.",
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Voltar ao Dó central").clicked() {
+                    resetar = true;
+                }
+                ui.label(RichText::new("F1 ou Esc fecha esta ajuda.").weak());
+            });
+        });
+    if resetar {
+        e.resetar_oitava_pc();
+    }
+    if !aberta {
+        e.ajuda_aberta = false;
+    }
 }
 
 fn desenhar_opcoes(ui: &mut Ui, e: &mut EstadoEspelho) {
@@ -442,6 +592,36 @@ mod testes {
         };
         ctx.run_ui(entrada, |ui| desenhar_tela(ui, e))
             .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn f1_abre_e_fecha_a_ajuda_e_ctrl_f1_nao() {
+        let ctx = Context::default();
+        let mut e = EstadoEspelho::novo();
+        quadro(&ctx, &mut e, vec![tecla_pc(Key::F1, true)]);
+        assert!(e.ajuda_aberta);
+        quadro(&ctx, &mut e, vec![tecla_pc(Key::F1, false)]);
+        quadro(&ctx, &mut e, vec![tecla_pc(Key::Escape, true)]);
+        assert!(!e.ajuda_aberta);
+        let ctrl_f1 = Event::Key {
+            key: Key::F1,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::CTRL,
+        };
+        quadro(&ctx, &mut e, vec![ctrl_f1]);
+        assert!(!e.ajuda_aberta, "Ctrl+F1 é do Ribbon");
+    }
+
+    #[test]
+    fn numero_muda_a_oitava_e_a_tecla_toca_nela() {
+        let ctx = Context::default();
+        let mut e = EstadoEspelho::novo();
+        quadro(&ctx, &mut e, vec![tecla_pc(Key::Num1, true)]);
+        quadro(&ctx, &mut e, vec![tecla_pc(Key::Num1, false)]);
+        quadro(&ctx, &mut e, vec![tecla_pc(Key::A, true)]);
+        assert!(e.teclas().esta_ligada(n(36)));
     }
 
     fn tecla_pc(key: Key, pressed: bool) -> Event {
