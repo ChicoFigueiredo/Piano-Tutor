@@ -157,6 +157,8 @@ pub struct AppPianoTutor {
     /// Som (F03): SoundFont, saída, timbre, volume e pânico.
     pub som: ServicoSom,
     baixador_sf2: Option<BaixadorSf2>,
+    /// SoundFont pedido em Timbres, lembrado na máquina só quando carregar sem erro.
+    sf2_a_lembrar: Option<PathBuf>,
     pub timbres: EstadoTimbres,
     /// Metrônomo, bateria e exercício de pulso.
     pub ritmo: EstadoRitmo,
@@ -300,11 +302,10 @@ impl AppPianoTutor {
         let mut monitor =
             EstadoMonitor::novo(d.fonte_midi, Arc::clone(&d.relogio), d.pasta_sessoes);
         // A porta escolhida nesta máquina; sem ela, a do teclado calibrado.
-        monitor.definir_porta_automatica(
-            banco
-                .porta_midi()
-                .or_else(|| perfil.as_ref().map(|p| p.dispositivo.clone())),
-        );
+        monitor.definir_porta_automatica(porta_inicial(
+            banco.porta_midi(),
+            perfil.as_ref().map(|p| p.dispositivo.clone()),
+        ));
         let professor = Professor::novo(Box::new(VozMuda::nova()), pasta_dados.as_deref());
         let mut cursos = EstadoCursos::novo(
             pasta_dados.clone(),
@@ -317,6 +318,7 @@ impl AppPianoTutor {
             monitor,
             som: d.som,
             baixador_sf2: d.baixador_sf2,
+            sf2_a_lembrar: None,
             timbres: EstadoTimbres::default(),
             ritmo: EstadoRitmo::novo(pasta_dados.clone()),
             acordes: EstadoAcordes::default(),
@@ -898,6 +900,7 @@ impl AppPianoTutor {
         self.encaminhar_simulacao();
         self.atualizar_download();
         self.som.atualizar();
+        self.lembrar_sf2_carregado();
         self.aplicar_preferencias();
         self.espelho.divisao = self.som.config_teclado().divisao;
         self.ritmo.atualizar(&mut self.som);
@@ -905,6 +908,26 @@ impl AppPianoTutor {
         self.partitura.atualizar(&mut self.som);
         self.conferir_desafio();
         self.atualizar_cursos();
+    }
+
+    /// O SoundFont pedido em Timbres vira o desta máquina só depois de carregar sem erro: uma
+    /// falha não apaga o último que funcionou.
+    fn lembrar_sf2_carregado(&mut self) {
+        let Some(pedido) = self.sf2_a_lembrar.as_deref() else {
+            return;
+        };
+        if self.som.carregando().is_some() {
+            return;
+        }
+        let carregou = self.som.erro_sf2().is_none() && self.som.caminho_sf2() == Some(pedido);
+        if carregou
+            && let Err(e) = self
+                .banco
+                .definir_soundfont(Some(&pedido.display().to_string()))
+        {
+            eprintln!("Piano Tutor: {e}");
+        }
+        self.sf2_a_lembrar = None;
     }
 
     /// Download do SF2 padrão: carrega quando termina e publica o progresso na tela Timbres.
@@ -1099,9 +1122,7 @@ impl AppPianoTutor {
                 }
                 AcaoTimbres::CarregarSf2(caminho) => {
                     self.timbres.erro_timbre = None;
-                    if let Err(e) = self.banco.definir_soundfont(Some(&caminho)) {
-                        eprintln!("Piano Tutor: {e}");
-                    }
+                    self.sf2_a_lembrar = Some(PathBuf::from(&caminho));
                     self.som.carregar_sf2(caminho);
                 }
                 AcaoTimbres::UsarPadrao => {
@@ -1239,6 +1260,11 @@ fn seletor_dedos(
 
 /// Abre o banco de perfis na pasta de dados (importando os `.txt` antigos na primeira vez);
 /// sem pasta ou com erro, um banco na memória (o app funciona, só não guarda).
+/// Porta da conexão automática ao abrir: a escolhida nesta máquina vence a do teclado calibrado.
+fn porta_inicial(da_maquina: Option<String>, da_calibracao: Option<String>) -> Option<String> {
+    da_maquina.or(da_calibracao)
+}
+
 fn abrir_banco(pasta: Option<&Path>) -> BancoPreferencias {
     let aberto = pasta.map(|p| {
         BancoPreferencias::abrir(&p.join(ARQUIVO_BANCO)).and_then(|b| {
@@ -2455,6 +2481,43 @@ mod testes {
     }
 
     #[test]
+    fn soundfont_so_e_lembrado_quando_carrega_e_falha_nao_apaga_o_ultimo_bom() {
+        let mut b = bancada();
+        let bom = crate::som::apoio_testes::sf2_sintetico_em_arquivo("lembrar-bom.sf2");
+        b.app
+            .executar_timbres(vec![AcaoTimbres::CarregarSf2(bom.display().to_string())]);
+        assert_eq!(
+            b.app.banco.soundfont(),
+            None,
+            "ainda carregando: nada lembrado"
+        );
+        assert!(b.app.som.aguardar_carregamento(Duration::from_secs(10)));
+        b.app.tick();
+        assert_eq!(b.app.banco.soundfont(), Some(bom.display().to_string()));
+        let lixo = crate::som::apoio_testes::arquivo_com("lembrar-lixo.sf2", b"nao e sf2");
+        b.app
+            .executar_timbres(vec![AcaoTimbres::CarregarSf2(lixo.display().to_string())]);
+        assert!(b.app.som.aguardar_carregamento(Duration::from_secs(10)));
+        b.app.tick();
+        assert!(b.app.som.erro_sf2().is_some());
+        assert_eq!(
+            b.app.banco.soundfont(),
+            Some(bom.display().to_string()),
+            "a falha não sobrescreve o último que funcionou"
+        );
+    }
+
+    #[test]
+    fn porta_midi_da_maquina_vence_a_da_calibracao() {
+        let m = || Some("Casio USB-MIDI".to_owned());
+        let c = || Some("USB AudioDevice MIDI 1".to_owned());
+        assert_eq!(porta_inicial(m(), c()), m());
+        assert_eq!(porta_inicial(None, c()), c());
+        assert_eq!(porta_inicial(m(), None), m());
+        assert_eq!(porta_inicial(None, None), None);
+    }
+
+    #[test]
     fn troca_de_preset_pela_tela_e_sf2_invalido_pela_tela_nao_derrubam() {
         let mut b = bancada();
         b.app.executar_timbres(vec![AcaoTimbres::Timbre {
@@ -2481,10 +2544,11 @@ mod testes {
             "som anterior continua"
         );
         assert!(b.app.som.erro_sf2().is_some());
+        b.app.tick();
         assert_eq!(
             b.app.banco.soundfont(),
-            Some(lixo.display().to_string()),
-            "o SoundFont pedido fica lembrado nesta máquina"
+            None,
+            "SoundFont que falhou não fica lembrado"
         );
         b.app
             .executar_timbres(vec![AcaoTimbres::CarregarSf2(String::new())]);

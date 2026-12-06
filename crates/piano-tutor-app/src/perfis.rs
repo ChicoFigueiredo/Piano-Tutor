@@ -8,7 +8,7 @@
 //! - Para o resto do app nada mudou: cada **seção** (`som`, `exibicao`, `partitura`, `tema`,
 //!   `casca`, `tela.*`, por Curso...) continua lida e gravada como texto. Por dentro:
 //!   - `som`, `exibicao`, `partitura`: um mapa `chave → valor` por seção (escopo `App` do perfil);
-//!   - `tema`: um texto (escopo `App`);
+//!   - `tema`: a mesma chave `TEMA_DA_UI` da casca (escopo `App`), sem cópia própria;
 //!   - `casca`: o JSON de `bancada_casca::Preferencias` aberto campo a campo nos GUIDs da casca
 //!     ([`MapaDeLegado::casca`]); o que o mapa não cobre (formato novo do 2.0, `rolagem`,
 //!     `largura_menu`...) vai num objeto de extras do Piano;
@@ -136,14 +136,6 @@ pub const PARTITURA: Declaracao<BTreeMap<String, String>> = Declaracao::nova(
     mapa_vazio,
     sempre,
 );
-/// Seção `tema` (id do tema escolhido no Piano).
-pub const TEMA: Declaracao<String> = Declaracao::nova(
-    Guid::de_u128(0x6e32_cfe6_0b76_428d_963e_18b0_a779_ff86),
-    "tema",
-    1,
-    texto_vazio,
-    sempre,
-);
 /// Seções em texto (retratos das telas, por Curso...), em escopo `Documento` = nome da seção.
 pub const SECAO_EM_TEXTO: Declaracao<String> = Declaracao::nova(
     Guid::de_u128(0x4d92_f432_4015_49f2_adae_670a_06e6_b762),
@@ -183,9 +175,7 @@ fn registro() -> Arc<RegistroDePreferencias> {
     for d in [SOM, EXIBICAO, PARTITURA] {
         r.registrar(&d).expect("declaração de seção");
     }
-    for d in [TEMA, SECAO_EM_TEXTO] {
-        r.registrar(&d).expect("declaração de texto");
-    }
+    r.registrar(&SECAO_EM_TEXTO).expect("declaração de texto");
     r.registrar(&CASCA_EXTRAS).expect("extras da casca");
     for d in [PORTA_MIDI, SOUNDFONT] {
         r.registrar(&d).expect("declaração da máquina");
@@ -275,7 +265,8 @@ fn forma(secao: &str) -> Forma {
         secoes::SOM => Forma::Mapa(SOM),
         secoes::EXIBICAO => Forma::Mapa(EXIBICAO),
         secoes::PARTITURA => Forma::Mapa(PARTITURA),
-        secoes::TEMA => Forma::Texto(TEMA),
+        // Uma chave só para o tema: a da casca (o mesmo campo `tema` do JSON dela).
+        secoes::TEMA => Forma::Texto(pcasca::TEMA_DA_UI),
         secoes::CASCA => Forma::Casca,
         _ => Forma::Documento,
     }
@@ -1072,7 +1063,10 @@ mod testes {
             let casca = b.ler(secoes::CASCA).expect("ler").expect("casca");
             let janela: bancada_casca::Preferencias =
                 serde_json::from_str(&casca).expect("JSON da casca");
-            assert_eq!(janela.tema, "noite");
+            assert_eq!(
+                janela.tema, "grafite",
+                "uma chave só de tema: a seção `tema` antiga vale também para a casca"
+            );
             assert_eq!(janela.densidade, bancada_casca::Densidade::Padrao);
             assert!((janela.escala - 1.25).abs() < 1e-6);
             assert_eq!(janela.ultima_rota.as_deref(), Some("inicio"));
