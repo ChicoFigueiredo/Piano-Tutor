@@ -1,7 +1,7 @@
 //! O registro de ações e as abas do Ribbon, como dados puros (sem janela).
 
 use crate::dedos::NOMENCLATURAS;
-use crate::estado::{EstadoApp, FAMILIA_ALTO_CONTRASTE, TEMAS, ids};
+use crate::estado::{EstadoApp, FAMILIA_ALTO_CONTRASTE, ids, temas};
 use bancada_casca::egui::Key;
 use bancada_casca::{Aba, Acao, Atalho, Grupo, ids as ids_casca, ribbon};
 
@@ -73,7 +73,7 @@ pub fn acoes(estado: &EstadoApp) -> Vec<Acao> {
         );
     }
     let atual = estado.tema_atual().id;
-    for tema in TEMAS {
+    for tema in temas() {
         lista.push(
             Acao::nova(ids::tema(tema.id), format!("Tema {}", tema.nome))
                 .icone("tema")
@@ -85,22 +85,22 @@ pub fn acoes(estado: &EstadoApp) -> Vec<Acao> {
 
 /// As abas do Ribbon: Início e Exibir. As ações `casca.*` são da casca.
 pub fn abas() -> Vec<Aba> {
-    let ids_dos_temas: Vec<(bool, String)> = TEMAS
-        .iter()
-        .map(|t| (t.familia == FAMILIA_ALTO_CONTRASTE, ids::tema(t.id)))
-        .collect();
-    let mut grupo_tema: Vec<&str> = vec![ids::TEMA_ALTERNAR];
-    grupo_tema.extend(
-        ids_dos_temas
+    // Três grupos de tema: os do Design System, os clássicos do Piano (Temas de compatibilidade)
+    // e os de alto contraste AAA (dos dois catálogos).
+    let ids_de = |filtro: &dyn Fn(&crate::estado::TemaApp) -> bool| -> Vec<String> {
+        temas()
             .iter()
-            .filter(|(alto, _)| !alto)
-            .map(|(_, id)| id.as_str()),
-    );
-    let grupo_contraste: Vec<&str> = ids_dos_temas
-        .iter()
-        .filter(|(alto, _)| *alto)
-        .map(|(_, id)| id.as_str())
-        .collect();
+            .filter(|t| filtro(t))
+            .map(|t| ids::tema(t.id))
+            .collect()
+    };
+    let ids_ds = ids_de(&|t| !t.compatibilidade && !t.alto_contraste());
+    let ids_classicos = ids_de(&|t| t.compatibilidade && !t.alto_contraste());
+    let ids_contraste = ids_de(&|t| t.alto_contraste());
+    let mut grupo_tema: Vec<&str> = vec![ids::TEMA_ALTERNAR];
+    grupo_tema.extend(ids_ds.iter().map(String::as_str));
+    let grupo_classicos: Vec<&str> = ids_classicos.iter().map(String::as_str).collect();
+    let grupo_contraste: Vec<&str> = ids_contraste.iter().map(String::as_str).collect();
     let ids_dos_dedos: Vec<String> = NOMENCLATURAS.iter().map(|n| ids::dedos(*n)).collect();
     let grupo_dedos: Vec<&str> = ids_dos_dedos.iter().map(String::as_str).collect();
 
@@ -147,6 +147,7 @@ pub fn abas() -> Vec<Aba> {
             .grupo(Grupo::novo("ajuda", "Ajuda", &[ids::SOBRE]).icone("sobre")),
         Aba::nova(ids_casca::ABA_EXIBIR, "Exibir", ribbon::KEYTIP_EXIBIR)
             .grupo(Grupo::novo("tema", "Tema", &grupo_tema).icone("tema"))
+            .grupo(Grupo::novo("temas-piano", "Clássicos do Piano", &grupo_classicos).icone("tema"))
             .grupo(Grupo::novo("contraste", FAMILIA_ALTO_CONTRASTE, &grupo_contraste).icone("tema"))
             .grupo(Grupo::novo("dedos-exibir", "Dedilhado", &grupo_dedos).icone("dedos")),
     ]
@@ -193,7 +194,11 @@ mod testes {
         ] {
             assert!(l.get(id).is_some(), "falta a ação {id}");
         }
-        assert_eq!(l.len(), 24);
+        assert_eq!(
+            l.len(),
+            34,
+            "16 do app e uma por tema: 10 do Design System e 8 do Piano"
+        );
         let ids: HashSet<&str> = l.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids.len(), l.len());
         assert!(ids.iter().all(|i| i.starts_with("piano.")));
@@ -316,7 +321,7 @@ mod testes {
             .find(|a| a.id == ids_casca::ABA_EXIBIR)
             .expect("aba Exibir");
         let ids_exibir: Vec<&str> = exibir.acoes().collect();
-        for t in TEMAS {
+        for t in temas() {
             assert!(ids_exibir.contains(&ids::tema(t.id).as_str()));
         }
         // Ribbon, menu lateral e janela são grupos da aba fixa Exibir da casca (2.0).

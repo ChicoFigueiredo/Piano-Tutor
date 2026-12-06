@@ -25,7 +25,8 @@ use crate::dedos::{NOMENCLATURAS, NomenclaturaDedos};
 use crate::espelho::EstadoEspelho;
 use crate::estado::{
     Efeito, EstadoApp, ROTA_ACORDES, ROTA_CALIBRACAO, ROTA_CURSOS, ROTA_EXERCICIOS, ROTA_GRAVACAO,
-    ROTA_MONITOR, ROTA_PARTITURA, ROTA_RITMOS, ROTA_TECLADO, ROTA_TIMBRES, TEMAS, VERSAO, ids,
+    ROTA_MONITOR, ROTA_PARTITURA, ROTA_RITMOS, ROTA_TECLADO, ROTA_TIMBRES, TEMA_PADRAO, VERSAO,
+    ids,
 };
 use crate::exercicios::EstadoExercicios;
 use crate::gravacao::EstadoGravacao;
@@ -674,7 +675,7 @@ impl AppPianoTutor {
             .as_ref()
             .map(|p| p.tema.clone())
             .or_else(|| self.banco.ler(secoes::TEMA).ok().flatten())
-            .unwrap_or_else(|| TEMAS[0].id.to_owned());
+            .unwrap_or_else(|| TEMA_PADRAO.to_owned());
         vec![
             Pedido::Tema(tema),
             Pedido::Densidade(janela.as_ref().map(|p| p.densidade).unwrap_or_default()),
@@ -1280,7 +1281,7 @@ fn seletor_mapa_dedos(ui: &mut egui::Ui, atual: Option<u8>) -> Option<Option<u8>
 /// Configuração da casca: título, tokens, temas e tema inicial.
 pub fn config() -> ConfigCasca {
     let mut config = ConfigCasca::nova(TITULO, TOKENS_JSON, TEMAS_JSON);
-    config.tema_inicial = TEMAS[0].id.to_owned();
+    config.tema_inicial = TEMA_PADRAO.to_owned();
     config.icones = crate::icones::familia();
     // Bravura (SMuFL, OFL-1.1): o dedilhado da partitura usa seus glifos (ADR-0018, ticket 19).
     config.definicoes_de_fontes = Some(crate::partitura_visual::bravura::fontes_com_bravura());
@@ -1696,7 +1697,7 @@ impl AppCasca for AppPianoTutor {
         let atual = self.banco.ler(secoes::TEMA).ok().flatten();
         let fabrica = self.banco.ativo().is_ok_and(|p| p.de_fabrica);
         // No de fábrica, o tema padrão não é mudança.
-        let padrao = fabrica && atual.is_none() && preferencias.tema == TEMAS[0].id;
+        let padrao = fabrica && atual.is_none() && preferencias.tema == TEMA_PADRAO;
         if !padrao && atual.as_deref() != Some(preferencias.tema.as_str()) {
             let tema = preferencias.tema.clone();
             self.gravar_secao(secoes::TEMA, &tema);
@@ -1903,7 +1904,7 @@ mod testes {
         let dados = tempfile::tempdir().expect("dados");
         {
             let mut a = app_em(dados.path());
-            a.gravar_secao(secoes::TEMA, TEMAS[1].id);
+            a.gravar_secao(secoes::TEMA, "executivo");
         }
         let (mut c, ctx) = abrir_como_o_executavel(dados.path());
         for i in 0..4 {
@@ -2620,12 +2621,15 @@ mod testes {
     }
 
     #[test]
-    fn catalogo_de_temas_do_app_bate_com_a_lista_do_estado() {
-        let catalogo = CatalogoDeTemas::ler(TOKENS_JSON, TEMAS_JSON).expect("tokens e temas");
-        let do_json: Vec<&str> = catalogo.temas().iter().map(|t| t.id.as_str()).collect();
-        let do_estado: Vec<&str> = TEMAS.iter().map(|t| t.id).collect();
-        assert_eq!(do_json, do_estado);
-        assert!(do_json.len() >= 2);
+    fn a_lista_de_temas_do_estado_e_o_catalogo_da_casca() {
+        let mut c = casca();
+        let do_estado: Vec<&str> = crate::estado::temas().iter().map(|t| t.id).collect();
+        // Todo tema da lista do app existe no catálogo da casca (a casca o aplica).
+        for id in &do_estado {
+            c.definir_aparencia(Some(id), None, None);
+            assert_eq!(c.tema().tema.id, *id);
+        }
+        assert_eq!(do_estado.len(), 18, "10 do Design System e 8 do Piano");
     }
 
     #[test]
@@ -2710,7 +2714,7 @@ mod testes {
         assert_eq!(c.app.estado.tema_atual().id, "executivo");
         assert_eq!(c.app.estado.textos_de_status()[2], "Tema: Executivo");
 
-        for _ in 0..(TEMAS.len() - 1) {
+        for _ in 0..(crate::estado::temas().len() - 1) {
             apertar(&mut c, &ctx, Key::T, Modifiers::COMMAND);
         }
         assert_eq!(c.tema().tema.id, "grafite", "volta ao primeiro");
@@ -2721,7 +2725,8 @@ mod testes {
     fn desenha_em_todos_os_temas_e_modos_do_ribbon_sem_panico() {
         let mut c = casca();
         let ctx = Context::default();
-        for tema in TEMAS {
+        // Fumaça: todos os temas do catálogo da casca (Design System e compatibilidade).
+        for tema in crate::estado::temas() {
             for modo in [
                 ModoRibbon::Classico,
                 ModoRibbon::Simples,

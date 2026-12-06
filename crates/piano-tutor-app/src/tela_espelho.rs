@@ -770,7 +770,7 @@ mod testes {
     #[test]
     fn desenha_em_3_temas_sem_panico() {
         use crate::app::{AppPianoTutor, config};
-        use crate::estado::TEMAS;
+        use crate::estado::temas;
         use bancada_casca::Casca;
 
         let mut c = Casca::nova(AppPianoTutor::novo(), config()).expect("tokens e temas");
@@ -782,7 +782,7 @@ mod testes {
         };
         // Abre a tela Espelho pela rota e desenha em cada tema, com notas ligadas.
         c.abrir(&ctx, "teclado".into(), bancada_casca::Local::Centro);
-        for tema in TEMAS {
+        for tema in temas() {
             c.definir_aparencia(Some(tema.id), None, None);
             c.app.espelho.pressionar_simulado(n(60));
             c.app.espelho.pressionar_simulado(n(64));

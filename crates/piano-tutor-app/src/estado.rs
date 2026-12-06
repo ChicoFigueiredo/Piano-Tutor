@@ -26,61 +26,68 @@ pub fn identificacao() -> String {
 
 use crate::dedos::NomenclaturaDedos;
 
-/// Um tema oferecido ao usuário. O `id` existe em `dados/temas.json`.
+/// Um tema oferecido ao usuário, lido do catálogo da casca: os dez do Design System e os oito
+/// Temas de compatibilidade do Piano (`dados/temas.json`, mesmos ids de antes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TemaApp {
     pub id: &'static str,
     pub nome: &'static str,
-    /// Família do `temas.json`; o Ribbon agrupa por ela.
+    /// Família do catálogo (`bancada`, `estudio`… nos do Design System; a `family` do
+    /// `temas.json` nos de compatibilidade).
     pub familia: &'static str,
+    /// Tema de compatibilidade do Piano (sem tema do Design System por trás).
+    pub compatibilidade: bool,
 }
 
-/// Família dos temas de contraste AAA (grupo próprio na aba Exibir).
-pub const FAMILIA_ALTO_CONTRASTE: &str = "Alto contraste";
+impl TemaApp {
+    /// Tema de contraste AAA (grupo próprio na aba Exibir), do Piano ou do Design System.
+    pub fn alto_contraste(&self) -> bool {
+        self.familia == FAMILIA_ALTO_CONTRASTE || self.familia == FAMILIA_ALTO_CONTRASTE_DS
+    }
+}
 
-/// Temas, na ordem em que "Alternar tema" os percorre. O primeiro é o inicial.
-pub const TEMAS: [TemaApp; 8] = [
-    TemaApp {
-        id: "grafite",
-        nome: "Grafite",
-        familia: "Executivos",
-    },
-    TemaApp {
-        id: "executivo",
-        nome: "Executivo",
-        familia: "Executivos",
-    },
-    TemaApp {
-        id: "noite",
-        nome: "Noite",
-        familia: "Padrão",
-    },
-    TemaApp {
-        id: "claro",
-        nome: "Claro",
-        familia: "Padrão",
-    },
-    TemaApp {
-        id: "ebano",
-        nome: "Ébano",
-        familia: "Escuros",
-    },
-    TemaApp {
-        id: "contraste-claro",
-        nome: "Alto contraste claro",
-        familia: FAMILIA_ALTO_CONTRASTE,
-    },
-    TemaApp {
-        id: "contraste-escuro",
-        nome: "Alto contraste escuro",
-        familia: FAMILIA_ALTO_CONTRASTE,
-    },
-    TemaApp {
-        id: "contraste-ambar",
-        nome: "Alto contraste âmbar",
-        familia: FAMILIA_ALTO_CONTRASTE,
-    },
-];
+/// Família dos temas de contraste AAA do Piano (grupo próprio na aba Exibir).
+pub const FAMILIA_ALTO_CONTRASTE: &str = "Alto contraste";
+/// A mesma família no Design System.
+const FAMILIA_ALTO_CONTRASTE_DS: &str = "alto-contraste";
+
+/// O tema com que o app abre e ao qual volta um id desconhecido (Tema de compatibilidade).
+pub const TEMA_PADRAO: &str = "grafite";
+
+/// O catálogo de temas que a casca monta com o `tokens.json`/`temas.json` do app (modo de
+/// compatibilidade): é a fonte única da lista de temas do app.
+pub fn catalogo() -> &'static bancada_casca::tema::CatalogoDeTemas {
+    static CATALOGO: std::sync::OnceLock<bancada_casca::tema::CatalogoDeTemas> =
+        std::sync::OnceLock::new();
+    CATALOGO.get_or_init(|| {
+        bancada_casca::tema::CatalogoDeTemas::com_design_system(
+            bancada_casca::tema::CatalogoDeTemas::ler(crate::TOKENS_JSON, crate::TEMAS_JSON)
+                .expect("tokens.json e temas.json do app são válidos"),
+        )
+    })
+}
+
+/// Os temas, na ordem em que "Alternar tema" os percorre: a do catálogo da casca (Design System
+/// primeiro, depois os de compatibilidade do Piano).
+pub fn temas() -> &'static [TemaApp] {
+    static TEMAS: std::sync::OnceLock<Vec<TemaApp>> = std::sync::OnceLock::new();
+    TEMAS.get_or_init(|| {
+        catalogo()
+            .temas()
+            .iter()
+            .map(|t| TemaApp {
+                id: t.id.as_str(),
+                nome: t.nome.as_str(),
+                familia: t.familia.as_str(),
+                compatibilidade: t.ds.is_none(),
+            })
+            .collect()
+    })
+}
+
+fn indice_do_tema(id: &str) -> Option<usize> {
+    temas().iter().position(|t| t.id == id)
+}
 
 /// Rota da tela Espelho do teclado (F02).
 pub const ROTA_TECLADO: &str = "teclado";
@@ -169,14 +176,14 @@ impl Default for EstadoApp {
 impl EstadoApp {
     pub fn novo() -> Self {
         Self {
-            tema: 0,
+            tema: indice_do_tema(TEMA_PADRAO).unwrap_or(0),
             ribbon_recolhido: false,
             dedos: NomenclaturaDedos::Numeros,
         }
     }
 
     pub fn tema_atual(&self) -> TemaApp {
-        TEMAS[self.tema]
+        temas()[self.tema]
     }
 
     /// Nomenclatura dos dedos em uso (marcada no Ribbon).
@@ -194,7 +201,7 @@ impl EstadoApp {
 
     /// Escolhe um tema pelo id. Devolve `false` (sem mudar nada) se o id não existe.
     pub fn definir_tema(&mut self, id: &str) -> bool {
-        match TEMAS.iter().position(|t| t.id == id) {
+        match indice_do_tema(id) {
             Some(i) => {
                 self.tema = i;
                 true
@@ -205,7 +212,7 @@ impl EstadoApp {
 
     /// Passa ao próximo tema da lista, voltando ao primeiro depois do último.
     pub fn alternar_tema(&mut self) -> TemaApp {
-        self.tema = (self.tema + 1) % TEMAS.len();
+        self.tema = (self.tema + 1) % temas().len();
         self.tema_atual()
     }
 
@@ -291,7 +298,7 @@ pub const BOAS_VINDAS: [&str; 5] = [
     "Monitor MIDI: escolha a porta do teclado, conecte e acompanhe os eventos e o log da sessão. Sem dispositivo, o teclado de 61 teclas funciona em simulação (mouse e teclado do PC).",
     "Timbres: SoundFont, piano ou segundo timbre, volume e Pânico (Ctrl+. corta todo o som).",
     "Ctrl+F1 recolhe ou expande o Ribbon. Ctrl+T alterna o tema. Ctrl+K abre a paleta de ações.",
-    "A aba Exibir tem os oito temas (Grafite, Executivo, Noite, Claro, Ébano e os três de Alto contraste AAA) e os modos do Ribbon.",
+    "A aba Exibir tem os dez temas da Bancada e os oito clássicos do Piano (Grafite, Executivo, Noite, Claro, Ébano e os três de Alto contraste AAA).",
 ];
 
 #[cfg(test)]
@@ -308,10 +315,10 @@ mod testes {
     #[test]
     fn alternar_tema_percorre_todos_e_volta_ao_primeiro() {
         let mut e = EstadoApp::novo();
-        let vistos: Vec<&str> = (0..TEMAS.len()).map(|_| e.alternar_tema().id).collect();
+        let vistos: Vec<&str> = (0..temas().len()).map(|_| e.alternar_tema().id).collect();
         assert_eq!(
-            vistos,
-            vec![
+            &vistos[..7],
+            &[
                 "executivo",
                 "noite",
                 "claro",
@@ -319,21 +326,53 @@ mod testes {
                 "contraste-claro",
                 "contraste-escuro",
                 "contraste-ambar",
-                "grafite"
             ]
         );
+        // Depois dos clássicos do Piano, os dez do Design System, e de volta ao Grafite.
+        assert!(vistos[7..17].iter().all(|id| {
+            !temas()
+                .iter()
+                .find(|t| t.id == *id)
+                .expect("no catálogo")
+                .compatibilidade
+        }));
+        assert_eq!(vistos[17], "grafite");
         assert_eq!(e.tema_atual().id, "grafite");
     }
 
     #[test]
     fn ha_pelo_menos_dois_temas_com_ids_e_nomes_unicos() {
-        assert!(TEMAS.len() >= 2);
-        for (i, a) in TEMAS.iter().enumerate() {
-            for b in &TEMAS[i + 1..] {
+        assert!(temas().len() >= 2);
+        for (i, a) in temas().iter().enumerate() {
+            for b in &temas()[i + 1..] {
                 assert_ne!(a.id, b.id);
                 assert_ne!(a.nome, b.nome);
             }
         }
+    }
+
+    #[test]
+    fn catalogo_tem_os_dez_do_design_system_e_os_oito_do_piano_com_os_mesmos_ids() {
+        let ds = temas().iter().filter(|t| !t.compatibilidade).count();
+        let piano: Vec<&str> = temas()
+            .iter()
+            .filter(|t| t.compatibilidade)
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(ds, 10);
+        assert_eq!(
+            piano,
+            vec![
+                "grafite",
+                "executivo",
+                "noite",
+                "claro",
+                "ebano",
+                "contraste-claro",
+                "contraste-escuro",
+                "contraste-ambar"
+            ]
+        );
     }
 
     #[test]
