@@ -1,5 +1,8 @@
-//! Preferências de som salvas entre aberturas (timbre, volume, divisão, camada,
-//! transposição, efeitos) em `~/.local/share/piano-tutor/preferencias.txt`.
+//! Preferências de som, exibição e partitura salvas entre aberturas (timbre, volume, divisão,
+//! camada, transposição, efeitos...). O texto `chave=valor` daqui é só o formato de troca com o
+//! [`crate::perfis::BancoPreferencias`], que guarda cada seção como um mapa tipado do
+//! `bancada-preferencias` no perfil ativo (ADR-0019). Os antigos `preferencias*.txt` só são lidos
+//! uma vez, na importação.
 
 use crate::dedos::NomenclaturaDedos;
 use crate::partitura_visual::{ModoRolagem, ZOOM_MAX, ZOOM_MIN};

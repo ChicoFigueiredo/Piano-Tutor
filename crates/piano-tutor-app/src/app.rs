@@ -275,6 +275,15 @@ impl AppPianoTutor {
             None => EstadoEspelho::novo(),
         };
         let banco = abrir_banco(pasta_dados.as_deref());
+        let mut d = d;
+        // O SoundFont escolhido nesta máquina vale sobre o padrão (a variável ainda manda).
+        let var_sf2 = std::env::var(crate::som::VAR_SF2).ok();
+        if var_sf2.as_deref().map(str::trim).is_none_or(str::is_empty)
+            && let Some(sf2) = banco.soundfont().filter(|c| Path::new(c).is_file())
+        {
+            d.som.carregar_sf2(sf2);
+            d.baixador_sf2 = None;
+        }
         let exibicao = PreferenciasExibicao::de_texto(&ler_secao(&banco, secoes::EXIBICAO));
         let mut estado = EstadoApp::novo();
         estado.definir_nomenclatura_dedos(exibicao.dedos);
@@ -290,7 +299,12 @@ impl AppPianoTutor {
         )));
         let mut monitor =
             EstadoMonitor::novo(d.fonte_midi, Arc::clone(&d.relogio), d.pasta_sessoes);
-        monitor.definir_porta_automatica(perfil.as_ref().map(|p| p.dispositivo.clone()));
+        // A porta escolhida nesta máquina; sem ela, a do teclado calibrado.
+        monitor.definir_porta_automatica(
+            banco
+                .porta_midi()
+                .or_else(|| perfil.as_ref().map(|p| p.dispositivo.clone())),
+        );
         let professor = Professor::novo(Box::new(VozMuda::nova()), pasta_dados.as_deref());
         let mut cursos = EstadoCursos::novo(
             pasta_dados.clone(),
@@ -1067,6 +1081,16 @@ impl AppPianoTutor {
         }
     }
 
+    /// A porta MIDI escolhida no Monitor vale para esta máquina (todos os perfis) e passa a
+    /// ser a da conexão automática.
+    fn lembrar_porta_midi(&mut self, porta: &str) {
+        if let Err(e) = self.banco.definir_porta_midi(Some(porta)) {
+            eprintln!("Piano Tutor: {e}");
+        }
+        self.monitor
+            .definir_porta_automatica(Some(porta.to_owned()));
+    }
+
     fn executar_timbres_sem_salvar(&mut self, pedidos: Vec<AcaoTimbres>) {
         for p in pedidos {
             match p {
@@ -1075,10 +1099,16 @@ impl AppPianoTutor {
                 }
                 AcaoTimbres::CarregarSf2(caminho) => {
                     self.timbres.erro_timbre = None;
+                    if let Err(e) = self.banco.definir_soundfont(Some(&caminho)) {
+                        eprintln!("Piano Tutor: {e}");
+                    }
                     self.som.carregar_sf2(caminho);
                 }
                 AcaoTimbres::UsarPadrao => {
                     self.timbres.erro_timbre = None;
+                    if let Err(e) = self.banco.definir_soundfont(None) {
+                        eprintln!("Piano Tutor: {e}");
+                    }
                     self.usar_sf2_padrao();
                 }
                 AcaoTimbres::Timbre { banco, programa } => {
@@ -1443,7 +1473,11 @@ impl AppCasca for AppPianoTutor {
             ROTA_REVISAO => tela_revisao::desenhar_tela(ui, &mut self.revisao, &mut self.som),
             ROTA_TECLADO => tela_espelho::desenhar_tela(ui, &mut self.espelho),
             ROTA_MONITOR => {
-                tela_monitor::desenhar_tela(ui, &mut self.monitor);
+                for pedido in tela_monitor::desenhar_tela(ui, &mut self.monitor) {
+                    if let crate::monitor::AcaoMonitor::Escolher(porta) = pedido {
+                        self.lembrar_porta_midi(&porta);
+                    }
+                }
             }
             ROTA_TIMBRES => {
                 let pedidos = tela_timbres::desenhar_tela(ui, &self.som, &mut self.timbres);
@@ -2447,9 +2481,18 @@ mod testes {
             "som anterior continua"
         );
         assert!(b.app.som.erro_sf2().is_some());
+        assert_eq!(
+            b.app.banco.soundfont(),
+            Some(lixo.display().to_string()),
+            "o SoundFont pedido fica lembrado nesta máquina"
+        );
         b.app
             .executar_timbres(vec![AcaoTimbres::CarregarSf2(String::new())]);
         assert!(b.app.timbres.erro_timbre.is_some());
+        // A porta MIDI escolhida também é da máquina e vira a da conexão automática.
+        b.app.lembrar_porta_midi("Casio USB-MIDI");
+        assert_eq!(b.app.banco.porta_midi().as_deref(), Some("Casio USB-MIDI"));
+        assert_eq!(b.app.monitor.porta_automatica(), Some("Casio USB-MIDI"));
     }
 
     #[test]

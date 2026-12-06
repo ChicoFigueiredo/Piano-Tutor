@@ -3023,6 +3023,7 @@ dependencies = [
 name = "piano-tutor-app"
 version = "0.1.0"
 dependencies = [
+ "bancada-armazem",
  "bancada-casca",
  "bancada-preferencias",
  "dirs",

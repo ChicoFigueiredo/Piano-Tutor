@@ -50,6 +50,7 @@ mlua = { version = "=0.12.3", features = ["luau"] }  # MIT; Luau é MIT
 bancada-casca = { git = "https://github.com/ChicoFigueiredo/bancada", rev = "5cbef79b0ff2bce77602673289ea197c700423ac" }
 # Preferências por GUID (ADR-0019): ArmazenamentoSqlite no mesmo banco dos Perfis.
 bancada-preferencias = { git = "https://github.com/ChicoFigueiredo/bancada", rev = "5cbef79b0ff2bce77602673289ea197c700423ac", features = ["sqlite"] }
+bancada-armazem = { git = "https://github.com/ChicoFigueiredo/bancada", rev = "5cbef79b0ff2bce77602673289ea197c700423ac" }
 
 [dev-dependencies]
 # Pastas temporárias nos testes de revisão: MIT OR Apache-2.0.
