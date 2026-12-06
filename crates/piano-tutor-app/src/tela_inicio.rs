@@ -128,7 +128,7 @@ impl Cores {
                     superficie_1: v.panel_fill,
                     superficie_3: v.faint_bg_color,
                     borda: v.widgets.noninteractive.bg_stroke.color,
-                    sucesso: Color32::from_rgb(98, 200, 120),
+                    sucesso: crate::cores::sucesso(ctx),
                     aviso: v.warn_fg_color,
                 }
             }

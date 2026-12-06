@@ -714,7 +714,7 @@ pub fn desenhar_player(ui: &mut Ui, e: &mut EstadoCursos, espelho: &mut EstadoEs
         ui.label(
             RichText::new(m)
                 .strong()
-                .color(Color32::from_rgb(120, 190, 240)),
+                .color(crate::cores::info(ui.ctx())),
         );
     }
     if let Some(m) = &p.roteiro_info {
@@ -729,7 +729,7 @@ pub fn desenhar_player(ui: &mut Ui, e: &mut EstadoCursos, espelho: &mut EstadoEs
     if let Some(erro) = &p.erro_video {
         ui.label(
             RichText::new(format!("[!] Vídeo fora do app: {erro}"))
-                .color(Color32::from_rgb(230, 190, 70)),
+                .color(crate::cores::aviso(ui.ctx())),
         );
     }
 
@@ -909,6 +909,7 @@ fn desenhar_janela_destacada(ctx: &Context, p: &mut EstadoPlayer) {
                 .with_inner_size([960.0, 540.0]),
             |ui, _classe| {
                 let r = ui.max_rect();
+                // Cor de conteúdo: o fundo do vídeo (letterbox) é sempre preto.
                 ui.painter().rect_filled(r, 0.0, Color32::BLACK);
                 quadro_em(ui, textura.as_ref(), proporcao, r);
                 let vctx = ui.ctx().clone();
@@ -941,7 +942,7 @@ pub fn desenhar_so_video(ui: &mut Ui, e: &mut EstadoCursos) {
     if let Some(erro) = &p.erro_video {
         ui.label(
             RichText::new(format!("[!] Vídeo fora do app: {erro}"))
-                .color(Color32::from_rgb(230, 190, 70)),
+                .color(crate::cores::aviso(ui.ctx())),
         );
     }
     ui.horizontal_wrapped(|ui| {
@@ -1243,7 +1244,7 @@ fn desenhar_barra(ui: &mut Ui, p: &mut EstadoPlayer) {
         } else {
             ui.label(format!("acertos {} · erros {}", a.acertos, a.erros));
         }
-        let amarelo = Color32::from_rgb(230, 190, 70);
+        let amarelo = crate::cores::aviso(ui.ctx());
         if a.parado_esperando() {
             let nomes: Vec<String> = a
                 .notas_que_faltam()
@@ -1260,16 +1261,16 @@ fn desenhar_barra(ui: &mut Ui, p: &mut EstadoPlayer) {
             ui.label(
                 RichText::new(format!("Retomando em {n}…"))
                     .strong()
-                    .color(Color32::from_rgb(120, 190, 240)),
+                    .color(crate::cores::info(ui.ctx())),
             );
             // A contagem anda pelo relógio da tela: sem pedir quadro, ela travaria.
             ui.ctx().request_repaint();
         }
         if a.esperando.is_some() {
-            ui.label(RichText::new("Esperando você tocar a nota…").color(Color32::from_rgb(230, 190, 70)));
+            ui.label(RichText::new("Esperando você tocar a nota…").color(crate::cores::aviso(ui.ctx())));
         }
         if a.aguardando_resposta {
-            ui.label(RichText::new(format!("Sua vez: repita o trecho ({} certas)", a.repetidas)).color(Color32::from_rgb(230, 190, 70)));
+            ui.label(RichText::new(format!("Sua vez: repita o trecho ({} certas)", a.repetidas)).color(crate::cores::aviso(ui.ctx())));
         }
         ui.separator();
         let destacar = if p.destacado { "Recolher vídeo" } else { "Destacar vídeo" };
@@ -1445,18 +1446,14 @@ fn desenhar_linha_do_editor(ui: &mut Ui, p: &mut EstadoPlayer, i: usize) {
         pos2(x_de(trecho.inicio_s), r.top()),
         pos2(x_de(trecho.fim_s), r.bottom()),
     );
-    pintor.rect_filled(
-        faixa,
-        0.0,
-        Color32::from_rgba_unmultiplied(70, 130, 220, 40),
-    );
+    pintor.rect_filled(faixa, 0.0, crate::cores::info_sutil(ui.ctx()));
     // Marcas de segundo.
     let mut s = ini.ceil();
     while s <= fim {
         let x = x_de(s);
         pintor.line_segment(
             [pos2(x, r.bottom() - 6.0), pos2(x, r.bottom())],
-            Stroke::new(1.0, Color32::GRAY),
+            Stroke::new(1.0, crate::cores::texto_suave(ui.ctx())),
         );
         s += 1.0;
     }
@@ -1472,9 +1469,9 @@ fn desenhar_linha_do_editor(ui: &mut Ui, p: &mut EstadoPlayer, i: usize) {
         let x = x_de(n.t_audio_s + offset);
         let ancora = ed.ancoras.contains(&n.indice);
         let cor = if ancora {
-            Color32::from_rgb(230, 190, 70)
+            crate::cores::aviso(ui.ctx())
         } else {
-            Color32::WHITE
+            crate::cores::texto(ui.ctx())
         };
         pintor.line_segment(
             [pos2(x, r.top() + 4.0), pos2(x, r.bottom() - 10.0)],
@@ -1508,14 +1505,14 @@ fn desenhar_linha_do_editor(ui: &mut Ui, p: &mut EstadoPlayer, i: usize) {
     let x = x_de(t);
     pintor.line_segment(
         [pos2(x, r.top()), pos2(x, r.bottom())],
-        Stroke::new(2.0, Color32::from_rgb(235, 100, 100)),
+        Stroke::new(2.0, crate::cores::perigo(ui.ctx())),
     );
     if let Some(n) = p.arrastando
         && let Some(pp) = ponteiro
     {
         pintor.line_segment(
             [pos2(pp.x, r.top()), pos2(pp.x, r.bottom())],
-            Stroke::new(1.0, Color32::from_rgb(230, 190, 70)),
+            Stroke::new(1.0, crate::cores::aviso(ui.ctx())),
         );
         if solto {
             ed.fixar_ancora(n, s_de(pp.x) - offset);
@@ -1539,6 +1536,7 @@ fn desenhar_linha_do_editor(ui: &mut Ui, p: &mut EstadoPlayer, i: usize) {
 fn desenhar_quadro(ui: &mut Ui, p: &mut EstadoPlayer, w: f32, h: f32) {
     let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
     ui.painter()
+        // Cor de conteúdo: o fundo do vídeo (letterbox) é sempre preto.
         .rect_filled(r, CornerRadius::same(4), Color32::BLACK);
     quadro_em(ui, p.textura.as_ref(), p.proporcao, r);
     if resp.clicked() {
@@ -1556,7 +1554,7 @@ fn quadro_em(ui: &Ui, textura: Option<&TextureHandle>, proporcao: f32, r: egui::
             egui::Align2::CENTER_CENTER,
             "sem vídeo",
             egui::FontId::proportional(16.0),
-            Color32::GRAY,
+            crate::cores::texto_desabilitado(ui.ctx()),
         );
         return;
     };
@@ -1645,9 +1643,9 @@ fn desenhar_linha_do_tempo(
             ),
         );
         let cor = if Some(i) == atual {
-            Color32::from_rgb(70, 130, 220)
+            crate::cores::destaque(ui.ctx())
         } else {
-            Color32::from_rgb(70, 90, 120)
+            crate::cores::controle(ui.ctx())
         };
         pintor.rect_filled(faixa, CornerRadius::same(2), cor);
         pintor.text(
@@ -1663,14 +1661,14 @@ fn desenhar_linha_do_tempo(
             let x = x_de(n.t_audio_s + al.offset_aula_s);
             pintor.line_segment(
                 [pos2(x, r.top() + 6.0), pos2(x, r.top() + 14.0)],
-                Stroke::new(1.0, Color32::WHITE),
+                Stroke::new(1.0, crate::cores::texto(ui.ctx())),
             );
         }
     }
     let x = x_de(t);
     pintor.line_segment(
         [pos2(x, r.top()), pos2(x, r.bottom())],
-        Stroke::new(2.0, Color32::from_rgb(235, 100, 100)),
+        Stroke::new(2.0, crate::cores::perigo(ui.ctx())),
     );
     pintor.rect_stroke(
         r,
@@ -1720,7 +1718,7 @@ fn desenhar_trecho_ampliado(
         let dedo = p.dedilhado.as_ref().and_then(|d| d.dedo(n.indice));
         let revisor = p.dedilhado.as_ref().and_then(|d| d.origem(n.indice)) == Some("revisor");
         let cor = if revisor {
-            Color32::from_rgb(120, 190, 240)
+            crate::cores::info(ui.ctx())
         } else {
             ui.visuals().text_color()
         };
@@ -1755,7 +1753,7 @@ fn desenhar_trecho_ampliado(
         let x = x_de(t);
         pintor.line_segment(
             [pos2(x, r.top()), pos2(x, r.bottom())],
-            Stroke::new(2.0, Color32::from_rgb(235, 100, 100)),
+            Stroke::new(2.0, crate::cores::perigo(ui.ctx())),
         );
     }
     if resp.clicked()

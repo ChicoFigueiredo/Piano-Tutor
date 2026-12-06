@@ -15,8 +15,7 @@ use crate::teclado_visual::{
 };
 use bancada_casca::egui::containers::scroll_area;
 use bancada_casca::egui::{
-    self, Color32, CornerRadius, Event, Frame, Margin, RichText, ScrollArea, Sense, Slider, Stroke,
-    Ui,
+    self, CornerRadius, Event, Frame, Margin, RichText, ScrollArea, Sense, Slider, Stroke, Ui,
 };
 use piano_tutor_core::NotaMidi;
 use piano_tutor_core::teclado::{Acidente, ConfigNomes, ConvencaoOitava, Idioma, rotulo};
@@ -24,10 +23,6 @@ use piano_tutor_core::teoria::{descrever_intervalo, identificar_acorde};
 use std::time::Duration;
 
 pub use crate::teclado_visual::{LARGURA_BRANCA_BASE_PX, retangulo_da_tecla};
-
-/// Cor dos avisos de simulação (âmbar).
-const AMBAR: Color32 = Color32::from_rgb(255, 214, 102);
-const TINTA_SOBRE_AMBAR: Color32 = Color32::from_rgb(20, 14, 0);
 
 /// Desenha a tela inteira (título, avisos, opções, teclado e painel).
 pub fn desenhar_tela(ui: &mut Ui, e: &mut EstadoEspelho) {
@@ -89,8 +84,8 @@ fn desenhar_avisos(ui: &mut Ui, e: &EstadoEspelho) -> bool {
     if let Some(aviso) = e.aviso_simulacao() {
         simulacao = true;
         Frame::new()
-            .fill(AMBAR)
-            .stroke(Stroke::new(3.0, TINTA_SOBRE_AMBAR))
+            .fill(crate::cores::aviso_sutil(ui.ctx()))
+            .stroke(Stroke::new(3.0, crate::cores::aviso(ui.ctx())))
             .corner_radius(CornerRadius::same(4))
             .inner_margin(Margin::same(8))
             .show(ui, |ui| {
@@ -98,29 +93,29 @@ fn desenhar_avisos(ui: &mut Ui, e: &EstadoEspelho) -> bool {
                     RichText::new(aviso)
                         .strong()
                         .size(18.0)
-                        .color(TINTA_SOBRE_AMBAR),
+                        .color(crate::cores::texto(ui.ctx())),
                 );
                 ui.label(
                     RichText::new(
                         "Os eventos vêm do mouse e do teclado do PC, não de um dispositivo MIDI.",
                     )
-                    .color(TINTA_SOBRE_AMBAR),
+                    .color(crate::cores::texto(ui.ctx())),
                 );
             });
     }
     if let Some(aviso) = e.aviso_faixa() {
         ui.add_space(4.0);
         Frame::new()
-            .stroke(Stroke::new(1.5, AMBAR))
+            .stroke(Stroke::new(1.5, crate::cores::aviso(ui.ctx())))
             .corner_radius(CornerRadius::same(4))
             .inner_margin(Margin::same(6))
             .show(ui, |ui| {
-                ui.label(RichText::new(aviso).color(AMBAR));
+                ui.label(RichText::new(aviso).color(crate::cores::aviso(ui.ctx())));
             });
     }
     if let Some(erro) = e.erro() {
         ui.add_space(4.0);
-        ui.label(RichText::new(erro).color(AMBAR));
+        ui.label(RichText::new(erro).color(crate::cores::aviso(ui.ctx())));
     }
     simulacao
 }
@@ -297,7 +292,7 @@ fn desenhar_indicador_bend(ui: &mut Ui, e: &EstadoEspelho) {
             egui::pos2(meio.x, barra.top() + 2.0),
             egui::pos2(ponta, barra.bottom() - 2.0),
         );
-        p.rect_filled(cheio, 1.0, AMBAR);
+        p.rect_filled(cheio, 1.0, crate::cores::aviso(ui.ctx()));
         p.line_segment(
             [
                 egui::pos2(meio.x, barra.top()),

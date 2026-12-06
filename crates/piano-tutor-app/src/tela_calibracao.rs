@@ -3,9 +3,6 @@
 use crate::calibracao::{Calibracao, Etapa, Suporte};
 use bancada_casca::egui::{self, Button, Color32, RichText, ScrollArea, Ui, vec2};
 
-const VERDE: Color32 = Color32::from_rgb(70, 200, 110);
-const AMBAR: Color32 = Color32::from_rgb(255, 196, 70);
-
 /// O que a tela pediu ao app.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AcaoCalibracao {
@@ -34,13 +31,16 @@ pub fn desenhar_tela(
         .show(ui, |ui| {
             ui.heading("Calibração do teclado");
             match ctx.conectado {
-                Some(p) => ui.label(RichText::new(format!("Teclado conectado: {p}")).color(VERDE)),
+                Some(p) => ui.label(
+                    RichText::new(format!("Teclado conectado: {p}"))
+                        .color(crate::cores::sucesso(ui.ctx())),
+                ),
                 None => ui.label(
                     RichText::new(
                         "Nenhum teclado conectado. Abra o Monitor MIDI, escolha a porta do \
                          teclado e clique em Conectar; depois volte aqui.",
                     )
-                    .color(AMBAR),
+                    .color(crate::cores::aviso(ui.ctx())),
                 ),
             };
             if let Some(p) = &ctx.perfil_em_uso {
@@ -53,7 +53,11 @@ pub fn desenhar_tela(
             desenhar_etapa_atual(ui, k, &mut pedidos);
             if let Some(a) = &k.aviso {
                 ui.add_space(6.0);
-                ui.label(RichText::new(a).color(AMBAR).strong());
+                ui.label(
+                    RichText::new(a)
+                        .color(crate::cores::aviso(ui.ctx()))
+                        .strong(),
+                );
             }
             if let Some(m) = ctx.mensagem {
                 ui.add_space(6.0);
@@ -92,9 +96,9 @@ fn desenhar_etapas(ui: &mut Ui, k: &Calibracao) {
             let num = i + 1;
             let atual = k.etapa.numero();
             let (marca, cor) = if num < atual {
-                ("ok", VERDE)
+                ("ok", crate::cores::sucesso(ui.ctx()))
             } else if num == atual {
-                (">", AMBAR)
+                (">", crate::cores::aviso(ui.ctx()))
             } else {
                 ("  ", ui.visuals().weak_text_color())
             };
@@ -172,7 +176,10 @@ fn desenhar_etapa_atual(ui: &mut Ui, k: &mut Calibracao, pedidos: &mut Vec<AcaoC
             instrucao(ui, "Se houver pedal de sustain ligado, pise e solte.");
             match k.pedal {
                 Suporte::Sim => {
-                    ui.label(RichText::new("Pedal recebido (CC64).").color(VERDE));
+                    ui.label(
+                        RichText::new("Pedal recebido (CC64).")
+                            .color(crate::cores::sucesso(ui.ctx())),
+                    );
                     if ui.button("Continuar").clicked() {
                         k.avancar();
                     }
@@ -241,12 +248,13 @@ fn desenhar_etapa_atual(ui: &mut Ui, k: &mut Calibracao, pedidos: &mut Vec<AcaoC
                     ui.add_space(6.0);
                     if ui
                         .add(
-                            Button::new(
-                                RichText::new("Salvar e usar este perfil")
-                                    .strong()
-                                    .color(Color32::BLACK),
-                            )
-                            .fill(VERDE)
+                            Button::new(RichText::new("Salvar e usar este perfil").strong().color(
+                                crate::cores::tinta_sobre(
+                                    ui.ctx(),
+                                    crate::cores::sucesso(ui.ctx()),
+                                ),
+                            ))
+                            .fill(crate::cores::sucesso(ui.ctx()))
                             .min_size(vec2(200.0, 32.0)),
                         )
                         .clicked()
@@ -268,23 +276,29 @@ fn desenhar_mapa(ui: &mut Ui, k: &Calibracao) {
         for (n, conferida, _) in k.mapa() {
             let preta = matches!(n % 12, 1 | 3 | 6 | 8 | 10);
             let fundo = if conferida {
-                VERDE
+                crate::cores::sucesso(ui.ctx())
             } else if preta {
+                // Cor de conteúdo: tecla preta do mapa do teclado (como no Espelho).
                 Color32::from_rgb(40, 40, 48)
             } else {
+                // Cor de conteúdo: tecla branca.
                 Color32::from_rgb(220, 220, 215)
             };
-            let tinta = if conferida || !preta {
-                Color32::BLACK
-            } else {
+            let tinta = if conferida {
+                crate::cores::tinta_sobre(ui.ctx(), fundo)
+            } else if preta {
+                // Cor de conteúdo: nome sobre a tecla preta.
                 Color32::WHITE
+            } else {
+                // Cor de conteúdo: nome sobre a tecla branca.
+                Color32::BLACK
             };
             let ultima = k.ultima_nota == Some(n);
             let b = Button::new(RichText::new(n.to_string()).size(10.0).color(tinta))
                 .fill(fundo)
                 .min_size(vec2(26.0, 26.0))
                 .stroke(if ultima {
-                    egui::Stroke::new(2.5, AMBAR)
+                    egui::Stroke::new(2.5, crate::cores::aviso(ui.ctx()))
                 } else {
                     egui::Stroke::NONE
                 });

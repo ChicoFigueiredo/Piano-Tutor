@@ -13,8 +13,8 @@ use crate::pdf_sincronizado::{AVISO_SEM_PDF, Destino, MapaCompassos, PedidoDeRol
 use crate::revisao::{ItemPartitura, ler_png};
 use crate::som::ServicoSom;
 use bancada_casca::egui::{
-    self, Button, Color32, ColorImage, Image, Panel, Rect, RichText, ScrollArea, Slider,
-    TextureHandle, TextureOptions, Ui, load::SizedTexture, vec2,
+    self, Button, ColorImage, Image, Panel, Rect, RichText, ScrollArea, Slider, TextureHandle,
+    TextureOptions, Ui, load::SizedTexture, vec2,
 };
 use std::path::PathBuf;
 
@@ -22,7 +22,6 @@ const ZOOM_MIN: f32 = 0.1;
 const ZOOM_MAX: f32 = 4.0;
 const LARGURA_INICIAL: f32 = 380.0;
 const LARGURA_MINIMA: f32 = 160.0;
-const AMARELO: Color32 = Color32::from_rgb(230, 190, 70);
 
 /// Dica quando o documento aberto não é de um item da Oficina.
 pub const DICA_ARQUIVO_SOLTO: &str =
@@ -290,12 +289,15 @@ impl PdfLateral {
                     r.rect.min + vec2(g.x * tam.x, g.y * tam.y),
                     vec2(g.largura * tam.x, g.altura * tam.y),
                 );
-                ui.painter()
-                    .rect_filled(caixa, 0.0, AMARELO.gamma_multiply(0.25));
+                ui.painter().rect_filled(
+                    caixa,
+                    0.0,
+                    crate::cores::aviso(ui.ctx()).gamma_multiply(0.25),
+                );
                 ui.painter().rect_stroke(
                     caixa,
                     0.0,
-                    egui::Stroke::new(2.0, AMARELO),
+                    egui::Stroke::new(2.0, crate::cores::aviso(ui.ctx())),
                     egui::StrokeKind::Outside,
                 );
             }

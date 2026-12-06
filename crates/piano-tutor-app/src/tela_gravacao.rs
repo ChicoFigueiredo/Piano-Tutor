@@ -8,12 +8,6 @@ use bancada_casca::egui::{
     Sense, Slider, Stroke, TextEdit, Ui, pos2, vec2,
 };
 
-const VERDE: Color32 = Color32::from_rgb(70, 200, 110);
-const AMBAR: Color32 = Color32::from_rgb(255, 196, 70);
-const VERMELHO: Color32 = Color32::from_rgb(230, 90, 80);
-const AZUL: Color32 = Color32::from_rgb(80, 150, 255);
-const ROXO: Color32 = Color32::from_rgb(180, 120, 240);
-
 /// Máximo de notas desenhadas na linha do tempo (arquivos grandes não travam a tela).
 const NOTAS_DESENHADAS_MAX: usize = 5000;
 const ALTURA_LINHA: f32 = 180.0;
@@ -56,24 +50,31 @@ fn desenhar_transporte(ui: &mut Ui, g: &mut EstadoGravacao, som: &mut ServicoSom
     let pausada = g.pausada();
     let tem_selecao = g.selecionada.is_some_and(|i| i < g.takes.len());
     ui.horizontal_wrapped(|ui| {
-        if botao(ui, "Gravar", VERMELHO, !gravando).clicked() {
+        if botao(ui, "Gravar", crate::cores::perigo(ui.ctx()), !gravando).clicked() {
             g.gravar(som);
         }
-        if botao(ui, "Parar", AMBAR, gravando || tocando || pausada).clicked() {
+        if botao(
+            ui,
+            "Parar",
+            crate::cores::aviso(ui.ctx()),
+            gravando || tocando || pausada,
+        )
+        .clicked()
+        {
             g.parar(som);
         }
         let rotulo_tocar = if pausada { "Retomar" } else { "Tocar" };
         if botao(
             ui,
             rotulo_tocar,
-            VERDE,
+            crate::cores::sucesso(ui.ctx()),
             !gravando && !tocando && tem_selecao,
         )
         .clicked()
         {
             g.tocar(som);
         }
-        if botao(ui, "Pausa", AZUL, tocando).clicked() {
+        if botao(ui, "Pausa", crate::cores::info(ui.ctx()), tocando).clicked() {
             g.pausar(som);
         }
     });
@@ -92,13 +93,13 @@ fn desenhar_transporte(ui: &mut Ui, g: &mut EstadoGravacao, som: &mut ServicoSom
                 "Contagem... gravação começa em {:.1} s",
                 ms(r) / 1000.0
             ))
-            .color(AMBAR),
+            .color(crate::cores::aviso(ui.ctx())),
             None => RichText::new(format!(
                 "Gravando · {} · {} eventos",
                 tempo_texto(g.duracao_gravando_ns(agora)),
                 g.eventos_gravando()
             ))
-            .color(VERMELHO),
+            .color(crate::cores::perigo(ui.ctx())),
         }
     } else if let (Some(pos), Some(i)) = (g.posicao_ns(agora), g.selecionada) {
         let dur = g.takes.get(i).map_or(0, |t| t.gravacao.duracao_ns);
@@ -108,7 +109,7 @@ fn desenhar_transporte(ui: &mut Ui, g: &mut EstadoGravacao, som: &mut ServicoSom
             tempo_texto(pos),
             tempo_texto(dur)
         ))
-        .color(VERDE)
+        .color(crate::cores::sucesso(ui.ctx()))
     } else {
         RichText::new("Parado").weak()
     };
@@ -122,7 +123,7 @@ fn botao(ui: &mut Ui, texto: &str, cor: Color32, ativo: bool) -> egui::Response 
             RichText::new(texto)
                 .size(18.0)
                 .strong()
-                .color(Color32::BLACK),
+                .color(crate::cores::tinta_sobre(ui.ctx(), cor)),
         )
         .fill(cor)
         .min_size(vec2(96.0, 36.0)),
@@ -138,7 +139,7 @@ fn desenhar_aviso(ui: &mut Ui, g: &mut EstadoGravacao) {
         ui.label(
             RichText::new("Atenção: há gravação NÃO SALVA. Salve como .mid antes de fechar o app.")
                 .strong()
-                .color(AMBAR),
+                .color(crate::cores::aviso(ui.ctx())),
         );
         if ui
             .button("Salvar rascunho de recuperação")
@@ -256,7 +257,7 @@ fn desenhar_lista(ui: &mut Ui, g: &mut EstadoGravacao, som: &mut ServicoSom) {
             let rt = if t.salvo {
                 RichText::new(texto)
             } else {
-                RichText::new(texto).color(AMBAR)
+                RichText::new(texto).color(crate::cores::aviso(ui.ctx()))
             };
             if ui.selectable_label(sel, rt).clicked() {
                 selecionar = Some(i);
@@ -347,14 +348,17 @@ fn desenhar_linha_do_tempo(ui: &mut Ui, g: &mut EstadoGravacao, som: &ServicoSom
     );
 }
 
-fn cor_da_nota(n: &NotaLinha) -> Color32 {
-    let base = match n.canal {
-        0 => AZUL,
-        1 => VERDE,
-        2 => AMBAR,
-        9 => VERMELHO,
-        _ => ROXO,
+/// Cor de conteúdo de uma nota no rolo de piano: uma série de gráfico por canal MIDI
+/// (`chart-1`…`chart-5` do tema), mais forte quanto maior a velocity.
+fn cor_da_nota(ctx: &bancada_casca::egui::Context, n: &NotaLinha) -> Color32 {
+    let serie = match n.canal {
+        0 => "chart-1",
+        1 => "chart-3",
+        2 => "chart-2",
+        9 => "chart-5",
+        _ => "chart-4",
     };
+    let base = crate::cores::token(ctx, serie);
     base.gamma_multiply(0.45 + 0.55 * f32::from(n.velocidade) / 127.0)
 }
 
@@ -401,7 +405,7 @@ fn desenhar_notas(ui: &Ui, rect: Rect, notas: &[NotaLinha], dur_ns: u64, pos_ns:
         let x1 = x_de(n.fim_ns).max(x0 + 2.0);
         let y = util.bottom() - f32::from(n.nota - min + 1) * alt;
         let r = Rect::from_min_max(pos2(x0, y), pos2(x1, y + (alt - 1.0).max(2.0)));
-        p.rect_filled(r, CornerRadius::same(1), cor_da_nota(n));
+        p.rect_filled(r, CornerRadius::same(1), cor_da_nota(ui.ctx(), n));
     }
     if notas.len() > NOTAS_DESENHADAS_MAX {
         p.text(
@@ -423,7 +427,7 @@ fn desenhar_notas(ui: &Ui, rect: Rect, notas: &[NotaLinha], dur_ns: u64, pos_ns:
         let x = x_de(t.min(dur_ns));
         p.line_segment(
             [pos2(x, util.top()), pos2(x, util.bottom())],
-            Stroke::new(2.0, AMBAR),
+            Stroke::new(2.0, crate::cores::aviso(ui.ctx())),
         );
     }
 }

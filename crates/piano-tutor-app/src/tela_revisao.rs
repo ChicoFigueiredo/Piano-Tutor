@@ -849,28 +849,27 @@ impl EstadoRevisao {
 
 // --- Desenho --------------------------------------------------------------------------------
 
-const AMARELO: Color32 = Color32::from_rgb(230, 190, 70);
-const AZUL: Color32 = Color32::from_rgb(110, 170, 235);
-const VERDE: Color32 = Color32::from_rgb(70, 200, 110);
-const VERMELHO: Color32 = Color32::from_rgb(235, 100, 100);
-
-fn cor_do_estado(e: Estado) -> Color32 {
+fn cor_do_estado(ctx: &bancada_casca::egui::Context, e: Estado) -> Color32 {
     match e {
-        Estado::Hipotese => AMARELO,
-        Estado::EmRevisao => AZUL,
-        Estado::Aprovada => VERDE,
-        Estado::Rejeitada => VERMELHO,
+        Estado::Hipotese => crate::cores::aviso(ctx),
+        Estado::EmRevisao => crate::cores::info(ctx),
+        Estado::Aprovada => crate::cores::sucesso(ctx),
+        Estado::Rejeitada => crate::cores::perigo(ctx),
     }
 }
 
 /// Símbolo e nome do estado, com a cor: nunca só a cor.
-fn texto_do_estado(e: Estado) -> RichText {
+fn texto_do_estado(ctx: &bancada_casca::egui::Context, e: Estado) -> RichText {
     RichText::new(format!("{} {}", simbolo_do_estado(e), rotulo_do_estado(e)))
-        .color(cor_do_estado(e))
+        .color(cor_do_estado(ctx, e))
 }
 
 fn desenhar_aviso(ui: &mut Ui, a: &Aviso) {
-    let cor = if a.erro { VERMELHO } else { VERDE };
+    let cor = if a.erro {
+        crate::cores::perigo(ui.ctx())
+    } else {
+        crate::cores::sucesso(ui.ctx())
+    };
     ui.label(RichText::new(&a.texto).color(cor));
 }
 
@@ -886,7 +885,11 @@ pub fn desenhar_tela(ui: &mut Ui, e: &mut EstadoRevisao, som: &mut ServicoSom) {
         Frame::group(ui.style())
             .inner_margin(Margin::symmetric(8, 2))
             .show(ui, |ui| {
-                ui.label(RichText::new(AVISO_DO_MODO_TUTOR).color(AMARELO).strong());
+                ui.label(
+                    RichText::new(AVISO_DO_MODO_TUTOR)
+                        .color(crate::cores::aviso(ui.ctx()))
+                        .strong(),
+                );
             });
     });
     ui.add_space(4.0);
@@ -1011,12 +1014,14 @@ fn desenhar_lista(ui: &mut Ui, e: &mut EstadoRevisao, som: &mut ServicoSom) {
                 let resposta = ui.selectable_label(selecionado, RichText::new(linha).strong());
                 ui.horizontal(|ui| {
                     ui.add_space(16.0);
-                    ui.label(texto_do_estado(item.estado));
+                    ui.label(texto_do_estado(ui.ctx(), item.estado));
                     if let Some(c) = item.confianca {
                         ui.label(RichText::new(format!("confiança {:.0}%", c * 100.0)).weak());
                     }
                     if item.problema.is_some() {
-                        ui.label(RichText::new("[!] com problema").color(VERMELHO));
+                        ui.label(
+                            RichText::new("[!] com problema").color(crate::cores::perigo(ui.ctx())),
+                        );
                     }
                 });
                 ui.add_space(2.0);
@@ -1081,7 +1086,7 @@ fn desenhar_corpo(ui: &mut Ui, e: &mut EstadoRevisao, som: &mut ServicoSom) {
     // Título e estado.
     ui.horizontal_wrapped(|ui| {
         ui.heading(&item.titulo);
-        ui.label(texto_do_estado(item.estado));
+        ui.label(texto_do_estado(ui.ctx(), item.estado));
         if let Some(a) = item.aula {
             ui.label(RichText::new(format!("aula {a}")).weak());
         }
@@ -1112,7 +1117,7 @@ fn desenhar_corpo(ui: &mut Ui, e: &mut EstadoRevisao, som: &mut ServicoSom) {
             RichText::new(
                 "O MusicXML mudou no disco (editado no MuseScore?). Clique em Recarregar para ver a versão nova.",
             )
-            .color(AMARELO),
+            .color(crate::cores::aviso(ui.ctx())),
         );
     }
     if let Some(a) = &e.aviso {
@@ -1198,7 +1203,8 @@ fn desenhar_botoes_de_estado(
             e.abrir_no_musescore();
         }
         let recarregar = if e.arquivo_mudou {
-            Button::new(RichText::new("Recarregar").strong()).fill(AMARELO.gamma_multiply(0.35))
+            Button::new(RichText::new("Recarregar").strong())
+                .fill(crate::cores::aviso(ui.ctx()).gamma_multiply(0.35))
         } else {
             Button::new("Recarregar")
         };
@@ -1322,12 +1328,15 @@ fn desenhar_coluna_da_pagina(ui: &mut Ui, e: &mut EstadoRevisao) {
                 r.rect.min + vec2(g.x * tam.x, g.y * tam.y),
                 vec2(g.largura * tam.x, g.altura * tam.y),
             );
-            ui.painter()
-                .rect_filled(caixa, 0.0, AMARELO.gamma_multiply(0.25));
+            ui.painter().rect_filled(
+                caixa,
+                0.0,
+                crate::cores::aviso(ui.ctx()).gamma_multiply(0.25),
+            );
             ui.painter().rect_stroke(
                 caixa,
                 0.0,
-                egui::Stroke::new(2.0, AMARELO),
+                egui::Stroke::new(2.0, crate::cores::aviso(ui.ctx())),
                 egui::StrokeKind::Outside,
             );
         }
@@ -1530,7 +1539,7 @@ fn desenhar_fala(ui: &mut Ui, e: &mut EstadoRevisao, f: &Fala) -> Option<AcaoDaF
     let falando = e.falando(&f.id);
     Frame::group(ui.style()).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.label(texto_do_estado(f.estado));
+            ui.label(texto_do_estado(ui.ctx(), f.estado));
             ui.label(RichText::new(&f.id).monospace().weak());
             ui.label(format!("lição {}", f.licao));
             if let Some(x) = &f.exercicio {
@@ -1581,7 +1590,10 @@ fn desenhar_fala(ui: &mut Ui, e: &mut EstadoRevisao, f: &Fala) -> Option<AcaoDaF
                 if ui.button("Desfazer").clicked() {
                     acao = Some(AcaoDaFala::Desfazer(f.id.clone()));
                 }
-                ui.label(RichText::new("texto alterado, ainda não salvo").color(AMARELO));
+                ui.label(
+                    RichText::new("texto alterado, ainda não salvo")
+                        .color(crate::cores::aviso(ui.ctx())),
+                );
             }
             ui.separator();
             for (rotulo, para) in [

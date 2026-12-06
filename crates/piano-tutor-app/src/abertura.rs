@@ -1,6 +1,9 @@
 //! Tela de abertura (splash): aparece por cima da janela ao abrir o app, mostra o nome, a versão
 //! e o que está carregando (SoundFont, MIDI) e some sozinha com um esmaecimento. Clique ou
 //! qualquer tecla fecha na hora. Desenhada só com o pintor do egui, sem imagem externa.
+//!
+//! **Cores de conteúdo (ADR-0019):** a abertura é a identidade visual do app (noite azulada e
+//! teclado estilizado), pintada antes de o tema importar; as cores são literais documentados.
 
 use crate::icones;
 use bancada_casca::egui::{
