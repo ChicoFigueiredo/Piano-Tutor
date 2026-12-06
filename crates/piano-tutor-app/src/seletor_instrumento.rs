@@ -180,10 +180,8 @@ pub fn desenhar(
     let botao = ui
         .add_sized(
             vec2(largura, if compacto { 26.0 } else { 30.0 }),
-            egui::Button::new(
-                RichText::new(format!("{}  {}", icones::glifo(familia.icone), nome)).size(14.0),
-            )
-            .right_text(icones::glifo("expandir")),
+            egui::Button::new(icones::com_texto(ui.ctx(), familia.icone, &nome, 14.0))
+                .right_text(icones::icone(ui.ctx(), "expandir")),
         )
         .on_hover_text("Escolher o instrumento (timbre do SoundFont), com busca");
     if botao.clicked() {
@@ -222,7 +220,7 @@ fn painel(ui: &mut Ui, som: &ServicoSom, estado: &mut EstadoSeletor) -> Option<(
     let mut escolhido = None;
     ui.set_min_width(580.0);
     ui.horizontal(|ui| {
-        ui.label(RichText::new(icones::glifo("buscar")).size(16.0));
+        ui.label(icones::icone(ui.ctx(), "buscar").size(16.0));
         let r = ui.add(
             TextEdit::singleline(&mut estado.busca)
                 .hint_text("Buscar instrumento: piano, cordas, 41…")
@@ -244,7 +242,7 @@ fn painel(ui: &mut Ui, som: &ServicoSom, estado: &mut EstadoSeletor) -> Option<(
         for (i, f) in FAMILIAS.iter().enumerate() {
             let marcada = estado.familia == Some(i);
             if ui
-                .selectable_label(marcada, format!("{} {}", icones::glifo(f.icone), f.nome))
+                .selectable_label(marcada, icones::com_texto(ui.ctx(), f.icone, f.nome, 14.0))
                 .clicked()
             {
                 estado.familia = if marcada { None } else { Some(i) };
@@ -268,16 +266,15 @@ fn painel(ui: &mut Ui, som: &ServicoSom, estado: &mut EstadoSeletor) -> Option<(
             }
             for (f, lista) in &grupos {
                 ui.add_space(4.0);
-                ui.label(
-                    RichText::new(format!(
-                        "{}  {}",
-                        icones::glifo(FAMILIAS[*f].icone),
-                        FAMILIAS[*f].nome.to_uppercase()
-                    ))
-                    .small()
-                    .strong()
-                    .weak(),
-                );
+                ui.horizontal(|ui| {
+                    ui.label(icones::icone(ui.ctx(), FAMILIAS[*f].icone).small().weak());
+                    ui.label(
+                        RichText::new(FAMILIAS[*f].nome.to_uppercase())
+                            .small()
+                            .strong()
+                            .weak(),
+                    );
+                });
                 for p in lista {
                     let marcado = p.banco == atual.banco && p.programa == atual.programa;
                     let r = linha(ui, &p.nome, u16::from(p.programa) + 1, p.banco, marcado);

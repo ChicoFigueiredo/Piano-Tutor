@@ -1181,7 +1181,7 @@ fn seletor_dedos(
     let mut escolhida = atual;
     ui.vertical(|ui| {
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(crate::icones::glifo("dedos")).size(18.0))
+            ui.label(crate::icones::icone(ui.ctx(), "dedos").size(18.0))
                 .on_hover_text("Como o dedo aparece nas bolinhas do teclado");
             egui::ComboBox::from_id_salt("piano.seletor-dedos")
                 .width(if compacto { 96.0 } else { 112.0 })
@@ -1282,6 +1282,7 @@ fn seletor_mapa_dedos(ui: &mut egui::Ui, atual: Option<u8>) -> Option<Option<u8>
 pub fn config() -> ConfigCasca {
     let mut config = ConfigCasca::nova(TITULO, TOKENS_JSON, TEMAS_JSON);
     config.tema_inicial = TEMA_PADRAO.to_owned();
+    // Ícones de interface do catálogo da Bancada; os de música são glifos do app por cima.
     config.icones = crate::icones::familia();
     // Bravura (SMuFL, OFL-1.1): o dedilhado da partitura usa seus glifos (ADR-0018, ticket 19).
     config.definicoes_de_fontes = Some(crate::partitura_visual::bravura::fontes_com_bravura());
@@ -1589,7 +1590,7 @@ impl AppCasca for AppPianoTutor {
         if !compacto {
             let (novo, soltou) = ui
                 .horizontal(|ui| {
-                    ui.label(crate::icones::glifo("volume"));
+                    ui.label(crate::icones::icone(ui.ctx(), "volume"));
                     seletor_instrumento::volume(ui, self.som.volume(), 200.0)
                 })
                 .inner;

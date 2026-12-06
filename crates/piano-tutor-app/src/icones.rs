@@ -1,13 +1,24 @@
-//! Ícones próprios do Piano Tutor: SVGs em `assets/icones/svg` (grade 24×24, traço 1,5)
-//! convertidos numa fonte monocromática por `scripts/gerar-icones.py`. A fonte entra na
-//! `bancada-casca` como família de ícones, então Ribbon, navegação e status desenham os glifos na
-//! cor do tema. O mapa nome → código vem do `mapa.txt` gerado junto com a fonte.
+//! Ícones do Piano Tutor (Bancada 2.0, ADR-0019).
+//!
+//! - **Interface** (abrir, avançar, buscar, tema, Ribbon…): vêm do catálogo da Bancada
+//!   (`FamiliaDeIcones::com_base`), no traço da família do tema.
+//! - **Música** (piano, acordes, partitura, instrumentos, dedos, MIDI…): glifos próprios, SVGs em
+//!   `assets/icones/svg` (grade 24×24, traço 1,5) convertidos numa fonte por
+//!   `scripts/gerar-icones.py`. O glifo do app vence o do catálogo quando o nome coincide
+//!   (`teclado` aqui é o instrumento, não o teclado do computador).
+//!
+//! **PUA:** a fonte própria e o catálogo da Bancada usam os mesmos códigos (U+E000…). Um glifo
+//! só tem sentido com a família dele: desenhe sempre por [`icone`], [`com_texto`] ou
+//! [`glifo_e_familia`], nunca o código solto numa fonte proporcional.
 
 use bancada_casca::FamiliaDeIcones;
+use bancada_casca::egui::text::LayoutJob;
+use bancada_casca::egui::{self, FontFamily, FontId, RichText};
+use std::sync::OnceLock;
 
 /// A fonte gerada (glifos na área de uso privado, U+E000 em diante).
 pub const FONTE: &[u8] = include_bytes!("../../../assets/icones/piano-tutor-icones.ttf");
-/// `nome<TAB>código hexadecimal`, uma linha por ícone.
+/// `nome<TAB>código hexadecimal`, uma linha por ícone de domínio.
 pub const MAPA: &str = include_str!("../../../assets/icones/mapa.txt");
 
 /// Pares (nome, glifo) do mapa. Linhas malformadas são ignoradas.
@@ -19,16 +30,8 @@ pub fn pares() -> impl Iterator<Item = (&'static str, char)> {
     })
 }
 
-/// O glifo de um ícone, como texto (vazio se o nome não existe).
-pub fn glifo(nome: &str) -> String {
-    pares()
-        .find(|(n, _)| *n == nome)
-        .map(|(_, c)| c.to_string())
-        .unwrap_or_default()
-}
-
-/// A família de ícones para a `ConfigCasca`, com os nomes que a casca usa ("voltar",
-/// "avancar") já incluídos.
+/// A família de ícones para a `ConfigCasca`: os glifos de música do app sobre o catálogo da
+/// Bancada.
 pub fn familia() -> FamiliaDeIcones {
     let glifos: Vec<(String, String)> = pares()
         .map(|(n, c)| (n.to_owned(), c.to_string()))
@@ -38,6 +41,64 @@ pub fn familia() -> FamiliaDeIcones {
         .fold(FamiliaDeIcones::com_fonte(FONTE.to_vec()), |f, (n, g)| {
             f.glifo(n.as_str(), g.as_str())
         })
+        .com_base()
+}
+
+fn familia_estatica() -> &'static FamiliaDeIcones {
+    static F: OnceLock<FamiliaDeIcones> = OnceLock::new();
+    F.get_or_init(familia)
+}
+
+/// O glifo de um ícone (do app ou do catálogo da Bancada) e a família de fonte que o desenha.
+pub fn glifo_e_familia(nome: &str) -> Option<(&'static str, FontFamily)> {
+    familia_estatica().glifo_e_familia(nome)
+}
+
+/// Como [`glifo_e_familia`], mas só quando as famílias de ícones já estão no `Context`: no
+/// primeiro quadro a casca acabou de pedir as fontes (`add_font` vale a partir da passada
+/// seguinte) e desenhar com uma família nomeada ausente faz o egui entrar em pânico.
+fn pronto(ctx: &egui::Context, nome: &str) -> Option<(&'static str, FontFamily)> {
+    if familia_estatica().pronta(ctx) {
+        glifo_e_familia(nome)
+    } else {
+        None
+    }
+}
+
+/// O ícone como `RichText` na família certa (vazio se o nome não existe ou se as fontes ainda
+/// não chegaram).
+pub fn icone(ctx: &egui::Context, nome: &str) -> RichText {
+    match pronto(ctx, nome) {
+        Some((g, f)) => RichText::new(g).family(f),
+        None => RichText::new(""),
+    }
+}
+
+/// A `FontId` de um ícone em `tamanho` e o glifo, para quem pinta direto no `Painter`.
+pub fn fonte_do_icone(
+    ctx: &egui::Context,
+    nome: &str,
+    tamanho: f32,
+) -> Option<(&'static str, FontId)> {
+    pronto(ctx, nome).map(|(g, f)| (g, FontId::new(tamanho, f)))
+}
+
+/// Ícone seguido de texto numa linha só (rótulos de botão, combo e lista), cada um na sua
+/// fonte. `tamanho` vale para os dois; a cor vem do widget.
+pub fn com_texto(ctx: &egui::Context, nome: &str, texto: &str, tamanho: f32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let formato = |familia: FontFamily| egui::TextFormat {
+        font_id: FontId::new(tamanho, familia),
+        color: egui::Color32::PLACEHOLDER,
+        valign: egui::Align::Center,
+        ..Default::default()
+    };
+    if let Some((g, f)) = pronto(ctx, nome) {
+        job.append(g, 0.0, formato(f));
+        job.append("  ", 0.0, formato(FontFamily::Proportional));
+    }
+    job.append(texto, 0.0, formato(FontFamily::Proportional));
+    job
 }
 
 /// Ícone da janela (128×128 RGBA), desenhado em código com a mesma geometria de
@@ -135,7 +196,7 @@ mod testes {
             "piano",
             "expandir",
         ] {
-            assert!(!glifo(nome).is_empty(), "falta o ícone {nome}");
+            assert!(glifo_e_familia(nome).is_some(), "falta o ícone {nome}");
         }
         let codigos: std::collections::HashSet<char> = pares().map(|(_, c)| c).collect();
         assert_eq!(codigos.len(), pares().count(), "códigos únicos");
@@ -149,6 +210,33 @@ mod testes {
         assert_eq!(i.rgba[3], 0, "canto transparente");
         let centro = (64 * 128 + 64) * 4;
         assert_eq!(i.rgba[centro + 3], 255);
+    }
+
+    #[test]
+    fn interface_vem_do_catalogo_e_musica_da_fonte_do_app() {
+        let do_app = familia_estatica().familia();
+        for nome in [
+            "abrir", "avancar", "buscar", "tema", "voltar", "salvar", "volume",
+        ] {
+            let (_, f) = glifo_e_familia(nome).expect(nome);
+            assert_ne!(f, do_app, "{nome} deveria vir do catálogo da Bancada");
+            assert!(
+                pares().all(|(n, _)| n != nome),
+                "{nome} ainda está no mapa do app"
+            );
+        }
+        for nome in [
+            "piano",
+            "acordes",
+            "partitura",
+            "dedos",
+            "teclado",
+            "midi",
+            "orgao",
+        ] {
+            let (_, f) = glifo_e_familia(nome).expect(nome);
+            assert_eq!(f, do_app, "{nome} é glifo de música do app");
+        }
     }
 
     #[test]
