@@ -2,6 +2,7 @@
 //! dos últimos eventos. Só desenha e coleta pedidos; o estado está em [`crate::monitor`].
 
 use crate::monitor::{AcaoMonitor, EstadoMonitor};
+use bancada_casca::componentes::selecao::{Dispositivo, EscolhaDeDispositivo, EventoSelecao};
 use bancada_casca::egui::{self, Color32, RichText, ScrollArea, Ui};
 use piano_tutor_midi::EstadoConexao;
 
@@ -61,20 +62,35 @@ fn desenhar_conexao(ui: &mut Ui, m: &EstadoMonitor, pedidos: &mut Vec<AcaoMonito
     }
     ui.add_space(6.0);
 
+    ui.label(RichText::new("Porta de entrada").strong());
+    // A porta conectada leva a marca "atual"; a escolhida que sumiu (cabo fora) continua no
+    // topo, marcada "removida", com o nome guardado.
+    let conectada = matches!(m.estado(), EstadoConexao::Conectado { .. });
+    let dispositivos: Vec<Dispositivo<String>> = m
+        .portas()
+        .iter()
+        .map(|p| {
+            let d = Dispositivo::novo(p.clone(), p.clone(), "midi");
+            if conectada && m.selecao() == Some(p.as_str()) {
+                d.atual()
+            } else {
+                d
+            }
+        })
+        .collect();
+    let mut escolhida: Option<String> = m.selecao().map(str::to_owned);
+    let guardada = escolhida.clone().unwrap_or_default();
+    let mut escolha = EscolhaDeDispositivo::new("piano.porta-midi", &dispositivos, &mut escolhida)
+        .rotulo("Porta MIDI de entrada");
+    if !guardada.is_empty() {
+        escolha = escolha.rotulo_persistido(&guardada);
+    }
+    for evento in escolha.mostrar(ui).eventos {
+        if let EventoSelecao::Escolhida(p) = evento {
+            pedidos.push(AcaoMonitor::Escolher(p));
+        }
+    }
     ui.horizontal_wrapped(|ui| {
-        ui.label("Porta:");
-        let texto = m.selecao().unwrap_or("(nenhuma)").to_owned();
-        egui::ComboBox::from_id_salt("porta-midi")
-            .width(380.0)
-            .selected_text(texto)
-            .show_ui(ui, |ui| {
-                for p in m.portas() {
-                    let marcada = m.selecao() == Some(p.as_str());
-                    if ui.selectable_label(marcada, p).clicked() {
-                        pedidos.push(AcaoMonitor::Escolher(p.clone()));
-                    }
-                }
-            });
         if ui
             .button("Atualizar lista")
             .on_hover_text("Lista de novo as portas MIDI de entrada")

@@ -161,11 +161,11 @@ fn desenhar_soundfont(
         ui.label(RichText::new(texto).color(crate::cores::aviso(ui.ctx())));
     }
     if let Some(f) = t.download_fracao {
-        ui.add(
-            egui::ProgressBar::new(f)
-                .show_percentage()
-                .desired_width(460.0),
-        );
+        ui.scope(|ui| {
+            ui.set_max_width(460.0);
+            bancada_casca::componentes::feedback::Progresso::novo("Baixando o SoundFont", Some(f))
+                .mostrar(ui);
+        });
     }
 }
 

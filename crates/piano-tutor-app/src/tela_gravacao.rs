@@ -3,9 +3,13 @@
 
 use crate::gravacao::{EstadoGravacao, NotaLinha};
 use crate::som::{PROGRAMA_ACORDEON, PROGRAMA_PIANO, ServicoSom, Timbre};
+use bancada_casca::componentes::midia::{
+    ConfigScrubber, ConfigTransporte, EstadoTransporte, EventoScrubber, EventoTransporte,
+    RotulosTransporte, controles_de_transporte, scrubber,
+};
 use bancada_casca::egui::{
-    self, Align2, Button, Color32, ComboBox, CornerRadius, FontId, Key, Rect, RichText, ScrollArea,
-    Sense, Slider, Stroke, TextEdit, Ui, pos2, vec2,
+    Align2, Button, Color32, ComboBox, CornerRadius, FontId, Key, Rect, RichText, ScrollArea,
+    Sense, Stroke, TextEdit, Ui, pos2, vec2,
 };
 
 /// Máximo de notas desenhadas na linha do tempo (arquivos grandes não travam a tela).
@@ -47,46 +51,63 @@ pub fn desenhar_tela(ui: &mut Ui, g: &mut EstadoGravacao, som: &mut ServicoSom) 
 fn desenhar_transporte(ui: &mut Ui, g: &mut EstadoGravacao, som: &mut ServicoSom) {
     let gravando = g.gravando();
     let tocando = g.tocando();
-    let pausada = g.pausada();
-    let tem_selecao = g.selecionada.is_some_and(|i| i < g.takes.len());
-    ui.horizontal_wrapped(|ui| {
-        if botao(ui, "Gravar", crate::cores::perigo(ui.ctx()), !gravando).clicked() {
-            g.gravar(som);
-        }
-        if botao(
-            ui,
-            "Parar",
-            crate::cores::aviso(ui.ctx()),
-            gravando || tocando || pausada,
-        )
-        .clicked()
-        {
-            g.parar(som);
-        }
-        let rotulo_tocar = if pausada { "Retomar" } else { "Tocar" };
-        if botao(
-            ui,
-            rotulo_tocar,
-            crate::cores::sucesso(ui.ctx()),
-            !gravando && !tocando && tem_selecao,
-        )
-        .clicked()
-        {
+    let agora = som.agora_ns();
+    // Transporte da Bancada: gravar, tocar/pausar, parar, voltar ao início, loop e andamento
+    // (o da contagem antes de gravar).
+    let mut t = EstadoTransporte {
+        reproduzindo: tocando,
+        gravando,
+        em_loop: g.repetir,
+        bpm: u32::from(g.bpm_contagem),
+        posicao: g
+            .posicao_ns(agora)
+            .or_else(|| gravando.then(|| g.duracao_gravando_ns(agora)))
+            .map_or(0.0, |ns| ns as f64 / 1e9),
+    };
+    let cfg = ConfigTransporte {
+        bpm_min: 40,
+        bpm_max: 200,
+        com_gravacao: true,
+        gravar_indisponivel: tocando.then_some("Pare a reprodução para gravar"),
+    };
+    let resposta = controles_de_transporte(
+        ui,
+        "piano.gravacao.transporte",
+        &mut t,
+        &cfg,
+        &RotulosTransporte::PT_BR,
+    );
+    match resposta.evento {
+        Some(EventoTransporte::Reproducao { tocando: true }) => {
+            if gravando {
+                g.parar(som);
+            }
             g.tocar(som);
         }
-        if botao(ui, "Pausa", crate::cores::info(ui.ctx()), tocando).clicked() {
-            g.pausar(som);
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        ui.add_enabled_ui(!gravando, |ui| {
-            ui.checkbox(&mut g.contagem, "Contagem de 1 compasso (4 tempos)");
-            if g.contagem {
-                ui.add(Slider::new(&mut g.bpm_contagem, 40..=200).suffix(" bpm"));
+        Some(EventoTransporte::Reproducao { tocando: false }) => g.pausar(som),
+        Some(EventoTransporte::Parou) => g.parar(som),
+        Some(EventoTransporte::Gravacao { gravando: true }) => g.gravar(som),
+        Some(EventoTransporte::Gravacao { gravando: false }) => g.parar(som),
+        Some(EventoTransporte::VoltouAoInicio) => {
+            if tocando {
+                g.parar_reproducao(som);
+                g.tocar(som);
+            } else {
+                g.buscar(0);
             }
-        });
+        }
+        Some(EventoTransporte::Loop { ativo }) => g.repetir = ativo,
+        Some(EventoTransporte::Andamento { depois, .. }) => {
+            g.bpm_contagem = u16::try_from(depois).unwrap_or(u16::MAX);
+        }
+        None => {}
+    }
+    ui.add_enabled_ui(!gravando, |ui| {
+        ui.checkbox(
+            &mut g.contagem,
+            "Contagem de 1 compasso (4 tempos) no andamento do transporte",
+        );
     });
-    let agora = som.agora_ns();
     let estado = if gravando {
         match g.contagem_restante_ns(agora) {
             Some(r) => RichText::new(format!(
@@ -114,20 +135,6 @@ fn desenhar_transporte(ui: &mut Ui, g: &mut EstadoGravacao, som: &mut ServicoSom
         RichText::new("Parado").weak()
     };
     ui.label(estado.strong());
-}
-
-fn botao(ui: &mut Ui, texto: &str, cor: Color32, ativo: bool) -> egui::Response {
-    ui.add_enabled(
-        ativo,
-        Button::new(
-            RichText::new(texto)
-                .size(18.0)
-                .strong()
-                .color(crate::cores::tinta_sobre(ui.ctx(), cor)),
-        )
-        .fill(cor)
-        .min_size(vec2(96.0, 36.0)),
-    )
 }
 
 fn desenhar_aviso(ui: &mut Ui, g: &mut EstadoGravacao) {
@@ -333,6 +340,28 @@ fn desenhar_linha_do_tempo(ui: &mut Ui, g: &mut EstadoGravacao, som: &ServicoSom
         return;
     };
     let dur = g.takes[i].gravacao.duracao_ns.max(1);
+    // Posição e região de loop pelo scrubber da Bancada ([ e ] marcam a região; Delete a tira).
+    let mut posicao = g
+        .posicao_ns(som.agora_ns())
+        .map_or(0.0, |ns| ns as f64 / 1e9);
+    let mut regiao = g.regiao;
+    let cfg = ConfigScrubber {
+        duracao: dur as f64 / 1e9,
+        ..Default::default()
+    };
+    let r = scrubber(
+        ui,
+        "piano.gravacao.posicao",
+        &mut posicao,
+        &mut regiao,
+        &cfg,
+        &RotulosTransporte::PT_BR,
+    );
+    match r.evento {
+        Some(EventoScrubber::Posicao { depois, .. }) => g.buscar((depois * 1e9) as u64),
+        Some(EventoScrubber::Regiao { depois, .. }) => g.regiao = depois,
+        None => {}
+    }
     let largura = ui.available_width().max(240.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(largura, ALTURA_LINHA), Sense::click());
     let pos = g.posicao_ns(som.agora_ns());

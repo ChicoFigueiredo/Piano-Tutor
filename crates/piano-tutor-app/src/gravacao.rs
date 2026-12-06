@@ -805,6 +805,11 @@ pub struct EstadoGravacao {
     /// Contagem de um compasso (4 tempos) antes de gravar.
     pub contagem: bool,
     pub bpm_contagem: u16,
+    /// Repetir (loop) ligado no transporte: a reprodução recomeça ao chegar ao fim do take, ou
+    /// ao fim da [`EstadoGravacao::regiao`] se houver uma.
+    pub repetir: bool,
+    /// Região de loop marcada no scrubber, em segundos (início, fim).
+    pub regiao: Option<(f64, f64)>,
     pub nome_arquivo: String,
     pub caminho_importar: String,
     pub mensagem: Option<String>,
@@ -821,6 +826,8 @@ impl EstadoGravacao {
             selecionada: None,
             contagem: false,
             bpm_contagem: 100,
+            repetir: false,
+            regiao: None,
             nome_arquivo: String::new(),
             caminho_importar: String::new(),
             mensagem: None,
@@ -1101,18 +1108,51 @@ impl EstadoGravacao {
     }
 
     /// Chamar a cada quadro: agenda a reprodução até `agora + ANTECEDENCIA` e a encerra no fim.
+    /// Com [`EstadoGravacao::repetir`], recomeça no início do take (ou da região) ao chegar ao
+    /// fim dele (ou dela).
     pub fn atualizar(&mut self, som: &mut ServicoSom) {
-        let Self { repro, takes, .. } = self;
-        let Repro::Tocando(t) = repro else {
+        let (inicio_loop, fim_loop) = self.limites_do_loop();
+        if self.repetir
+            && let Some(fim) = fim_loop
+            && self.tocando()
+            && self.posicao_ns(som.agora_ns()).is_some_and(|p| p >= fim)
+        {
+            self.recomecar_loop(som, inicio_loop);
             return;
-        };
-        let Some(take) = takes.get(t.take) else {
-            *repro = Repro::Parada;
-            return;
-        };
-        if avancar(t, &take.gravacao, som) {
-            *repro = Repro::Parada;
         }
+        let terminou = {
+            let Self { repro, takes, .. } = self;
+            let Repro::Tocando(t) = repro else {
+                return;
+            };
+            let Some(take) = takes.get(t.take) else {
+                *repro = Repro::Parada;
+                return;
+            };
+            avancar(t, &take.gravacao, som)
+        };
+        if terminou {
+            self.repro = Repro::Parada;
+            if self.repetir {
+                self.recomecar_loop(som, inicio_loop);
+            }
+        }
+    }
+
+    /// Início (ns) e, se houver região válida, fim (ns) do loop.
+    fn limites_do_loop(&self) -> (u64, Option<u64>) {
+        match self.regiao {
+            Some((a, b)) if b > a && a.is_finite() && b.is_finite() => {
+                ((a.max(0.0) * 1e9) as u64, Some((b * 1e9) as u64))
+            }
+            _ => (0, None),
+        }
+    }
+
+    fn recomecar_loop(&mut self, som: &mut ServicoSom, inicio_ns: u64) {
+        self.parar_reproducao(som);
+        self.buscar(inicio_ns);
+        self.tocar(som);
     }
 
     // --- Takes e arquivos ------------------------------------------------------------------
@@ -2020,6 +2060,36 @@ mod testes {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn repetir_recomeca_o_take_ao_chegar_ao_fim() {
+        let (mut e, mut p) = com_take(simples());
+        e.repetir = true;
+        e.tocar(&mut p.som);
+        rodar(&mut e, &mut p, 1500);
+        assert!(e.tocando(), "o loop recomeça em vez de parar");
+        e.repetir = false;
+        rodar(&mut e, &mut p, 1500);
+        assert!(!e.tocando(), "sem repetir, termina sozinha");
+    }
+
+    #[test]
+    fn repetir_com_regiao_fica_dentro_da_regiao() {
+        let (mut e, mut p) = com_take(simples());
+        e.repetir = true;
+        e.regiao = Some((0.1, 0.3));
+        e.tocar(&mut p.som);
+        for _ in 0..40 {
+            rodar(&mut e, &mut p, 32);
+            let pos = e.posicao_ns(p.som.agora_ns()).expect("tocando");
+            assert!(pos <= 340 * MS, "passou do fim da região: {pos}");
+        }
+        assert!(e.tocando());
+        // A partir da primeira volta, o loop começa no início da região.
+        rodar(&mut e, &mut p, 16);
+        let pos = e.posicao_ns(p.som.agora_ns()).expect("tocando");
+        assert!(pos >= 100 * MS, "antes do início da região: {pos}");
     }
 
     #[test]
