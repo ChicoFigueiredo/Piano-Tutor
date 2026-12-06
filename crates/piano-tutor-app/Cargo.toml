@@ -39,13 +39,17 @@ serde = { version = "=1.0.229", features = ["derive"] }  # MIT OR Apache-2.0
 toml_edit = { version = "=0.25.20", default-features = false, features = ["parse", "display"] }  # MIT OR Apache-2.0
 png = { version = "=0.18.1", default-features = false }  # MIT OR Apache-2.0
 # Preferências e perfis em SQLite (ADR-0010); SQLite embutido, sem lib do sistema no .deb.
-rusqlite = { version = "=0.43.0", features = ["bundled"] }  # MIT; SQLite é domínio público
+rusqlite = { version = "=0.41.1", features = ["bundled"] }  # MIT; SQLite é domínio público. Mesma versão da
+# Bancada (bancada-preferencias/bancada-armazem): um único libsqlite3-sys no lock.
 # Vídeo embutido (ADR-0011): dlopen da libmpv.so.2 em tempo de execução, sem ligar nem exigir headers.
 libloading = "=0.8.9"  # ISC
 # Roteiro de Aula (ADR-0012): scripts Luau em sandbox. O Luau (luau0-src) é compilado e embutido
 # pelo build do mlua-sys, sem lib do sistema (precisa só de um compilador C++).
 mlua = { version = "=0.12.3", features = ["luau"] }  # MIT; Luau é MIT
-bancada-casca = { git = "https://github.com/ChicoFigueiredo/bancada", rev = "456cb25020e2e21a1de68ff49db00e31c3f225d2" }
+# Bancada 2.0.2 pelo rev do branch claude/bancada-2.0.2 (trocar para tag = "v2.0.2" depois do merge).
+bancada-casca = { git = "https://github.com/ChicoFigueiredo/bancada", rev = "5cbef79b0ff2bce77602673289ea197c700423ac" }
+# Preferências por GUID (ADR-0019): ArmazenamentoSqlite no mesmo banco dos Perfis.
+bancada-preferencias = { git = "https://github.com/ChicoFigueiredo/bancada", rev = "5cbef79b0ff2bce77602673289ea197c700423ac", features = ["sqlite"] }
 
 [dev-dependencies]
 # Pastas temporárias nos testes de revisão: MIT OR Apache-2.0.

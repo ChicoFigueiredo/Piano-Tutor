@@ -3,7 +3,7 @@
 use crate::dedos::NOMENCLATURAS;
 use crate::estado::{EstadoApp, FAMILIA_ALTO_CONTRASTE, TEMAS, ids};
 use bancada_casca::egui::Key;
-use bancada_casca::{Aba, Acao, Atalho, Grupo, ids as ids_casca};
+use bancada_casca::{Aba, Acao, Atalho, Grupo, ids as ids_casca, ribbon};
 
 /// Id do seletor de instrumento (com busca) desenhado pelo app no Ribbon.
 pub const CONTROLE_INSTRUMENTO: &str = "piano.seletor-instrumento";
@@ -105,7 +105,7 @@ pub fn abas() -> Vec<Aba> {
     let grupo_dedos: Vec<&str> = ids_dos_dedos.iter().map(String::as_str).collect();
 
     vec![
-        Aba::nova("inicio", "Início", "I")
+        Aba::nova(ids_casca::ABA_INICIO, "Início", ribbon::KEYTIP_INICIO)
             .grupo(
                 Grupo::novo("instrumento", "Instrumento", &[])
                     .com_controle(CONTROLE_INSTRUMENTO)
@@ -145,46 +145,10 @@ pub fn abas() -> Vec<Aba> {
                     .icone("usuario"),
             )
             .grupo(Grupo::novo("ajuda", "Ajuda", &[ids::SOBRE]).icone("sobre")),
-        Aba::nova("exibir", "Exibir", "E")
+        Aba::nova(ids_casca::ABA_EXIBIR, "Exibir", ribbon::KEYTIP_EXIBIR)
             .grupo(Grupo::novo("tema", "Tema", &grupo_tema).icone("tema"))
             .grupo(Grupo::novo("contraste", FAMILIA_ALTO_CONTRASTE, &grupo_contraste).icone("tema"))
-            .grupo(Grupo::novo("dedos-exibir", "Dedilhado", &grupo_dedos).icone("dedos"))
-            .grupo(
-                Grupo::novo(
-                    "ribbon",
-                    "Ribbon",
-                    &[
-                        ids_casca::RIBBON_RECOLHER,
-                        ids_casca::RIBBON_CLASSICO,
-                        ids_casca::RIBBON_SIMPLES,
-                    ],
-                )
-                .icone("ribbon-classico"),
-            )
-            .grupo(
-                Grupo::novo(
-                    "menu",
-                    "Menu lateral",
-                    &[
-                        ids_casca::MENU_PLANO,
-                        ids_casca::MENU_ACORDEAO,
-                        ids_casca::MENU_SUBMENUS,
-                    ],
-                )
-                .icone("lista"),
-            )
-            .grupo(
-                Grupo::novo(
-                    "janela",
-                    "Janela",
-                    &[
-                        ids_casca::TELA_CHEIA,
-                        ids_casca::MODO_FOCO,
-                        ids_casca::DENSIDADE_COMPACTA,
-                    ],
-                )
-                .icone("janela"),
-            ),
+            .grupo(Grupo::novo("dedos-exibir", "Dedilhado", &grupo_dedos).icone("dedos")),
     ]
 }
 
@@ -249,7 +213,7 @@ mod testes {
         assert_eq!(marcadas, vec!["piano.dedos.letras"]);
         let exibir = abas()
             .into_iter()
-            .find(|a| a.id == "exibir")
+            .find(|a| a.id == ids_casca::ABA_EXIBIR)
             .expect("aba Exibir");
         assert!(exibir.acoes().any(|i| i == "piano.dedos.numeros"));
     }
@@ -270,7 +234,7 @@ mod testes {
         assert_eq!(a.atalho, Some(Atalho::ctrl(Key::Period)));
         let inicio = abas()
             .into_iter()
-            .find(|a| a.id == "inicio")
+            .find(|a| a.id == ids_casca::ABA_INICIO)
             .expect("aba Início");
         let ids_inicio: Vec<&str> = inicio.acoes().collect();
         assert!(ids_inicio.contains(&ids::PANICO));
@@ -336,27 +300,32 @@ mod testes {
     }
 
     #[test]
-    fn exibir_oferece_recolher_o_ribbon_e_todos_os_temas() {
+    fn as_abas_do_app_se_fundem_as_fixas_da_casca() {
         let abas = abas();
-        let exibir = abas.iter().find(|a| a.id == "exibir").expect("aba Exibir");
-        let ids_exibir: Vec<&str> = exibir.acoes().collect();
-        assert!(ids_exibir.contains(&ids_casca::RIBBON_RECOLHER));
-        for t in TEMAS {
-            assert!(ids_exibir.contains(&ids::tema(t.id).as_str()));
-        }
+        let ids_abas: Vec<&str> = abas.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids_abas, vec![ids_casca::ABA_INICIO, ids_casca::ABA_EXIBIR]);
+        assert_eq!(abas[0].keytip, ribbon::KEYTIP_INICIO);
+        assert_eq!(abas[1].keytip, ribbon::KEYTIP_EXIBIR);
     }
 
     #[test]
-    fn exibir_deixa_o_usuario_trocar_o_estilo_do_menu_lateral() {
+    fn exibir_oferece_todos_os_temas_e_deixa_ribbon_menu_e_janela_para_a_casca() {
         let abas = abas();
-        let exibir = abas.iter().find(|a| a.id == "exibir").expect("aba Exibir");
+        let exibir = abas
+            .iter()
+            .find(|a| a.id == ids_casca::ABA_EXIBIR)
+            .expect("aba Exibir");
         let ids_exibir: Vec<&str> = exibir.acoes().collect();
+        for t in TEMAS {
+            assert!(ids_exibir.contains(&ids::tema(t.id).as_str()));
+        }
+        // Ribbon, menu lateral e janela são grupos da aba fixa Exibir da casca (2.0).
         for id in [
+            ids_casca::RIBBON_RECOLHER,
             ids_casca::MENU_PLANO,
-            ids_casca::MENU_ACORDEAO,
-            ids_casca::MENU_SUBMENUS,
+            ids_casca::TELA_CHEIA,
         ] {
-            assert!(ids_exibir.contains(&id), "falta {id} em Exibir");
+            assert!(!ids_exibir.contains(&id), "{id} duplicado no app");
         }
     }
 }

@@ -1547,17 +1547,7 @@ estado = "aprovada"
         let ctx = Context::default();
         quadro(&mut c, &ctx);
         assert_eq!(c.estado.estilo_menu(), EstiloMenu::Submenus);
-        // As três Ações da casca estão no Ribbon, na aba Exibir.
-        let abas = AppPianoTutor::novo().abas();
-        let exibir = abas.iter().find(|a| a.id == "exibir").expect("Exibir");
-        let ids: Vec<&str> = exibir.acoes().collect();
-        for id in [
-            bancada_casca::ids::MENU_PLANO,
-            bancada_casca::ids::MENU_ACORDEAO,
-            bancada_casca::ids::MENU_SUBMENUS,
-        ] {
-            assert!(ids.contains(&id), "{id}");
-        }
+        // As três Ações são da casca e ficam no grupo "Menu lateral" da aba fixa Exibir.
         bancada_casca::executar(&ctx, bancada_casca::ids::MENU_ACORDEAO);
         quadro(&mut c, &ctx);
         quadro(&mut c, &ctx);
