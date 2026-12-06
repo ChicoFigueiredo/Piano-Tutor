@@ -238,6 +238,9 @@ pub struct EstadoEspelho {
     base_pc: u8,
     /// Ajuda do teclado do PC (F1) aberta.
     pub ajuda_aberta: bool,
+    /// Último quadro (pass do egui) em que o teclado do PC foi lido: uma tela que desenha o
+    /// teclado duas vezes no mesmo quadro não toca a nota duas vezes.
+    pub quadro_pc_lido: Option<u64>,
     erro: Option<String>,
     /// Eventos da simulação já aplicados, à espera do app levá-los ao som.
     simulados: Vec<EventoTecla>,
@@ -299,6 +302,7 @@ impl EstadoEspelho {
             notas_do_pc: Vec::new(),
             base_pc: BASE_PC_INICIAL,
             ajuda_aberta: false,
+            quadro_pc_lido: None,
             erro: None,
             simulados: Vec::new(),
             ultimo_desenho: None,
