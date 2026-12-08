@@ -147,7 +147,8 @@ echo "    Menu: Piano Tutor | terminal: piano-tutor"
 echo "    Suas Lições: $licoes"
 
 # 8. Recursos opcionais: avisa o que não está presente, sem impedir a instalação.
-if command -v ldconfig >/dev/null 2>&1 && ! ldconfig -p 2>/dev/null | grep -q 'libmpv\.so'; then
+# (grep sem -q: com pipefail, o -q sai no primeiro acerto e o SIGPIPE do ldconfig vira falha.)
+if command -v ldconfig >/dev/null 2>&1 && ! ldconfig -p 2>/dev/null | grep 'libmpv\.so' >/dev/null; then
     echo "    Aviso: libmpv ausente; vídeos dos Cursos não tocam (sudo apt install libmpv2)."
 fi
 if ! PATH="$HOME/.local/bin:$PATH" command -v piper >/dev/null 2>&1; then
