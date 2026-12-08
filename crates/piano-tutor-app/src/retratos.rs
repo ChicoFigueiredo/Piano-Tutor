@@ -21,6 +21,7 @@ use crate::acordes::{Conjunto, EstadoAcordes, FonteTreino, Modo, tonalidades_dis
 use crate::cursos::EstadoCursos;
 use crate::espelho::EstadoEspelho;
 use crate::gravacao::EstadoGravacao;
+use crate::leitura::{EstadoLeitura, Historico, NIVEIS};
 use crate::opcoes::Kv;
 use crate::player_aula::ModoAcompanhamento;
 use crate::revisao::{ESTADOS, Estado};
@@ -43,6 +44,8 @@ use piano_tutor_core::teoria::{ClasseAltura, Qualidade, TipoEscala, Tonalidade};
 pub mod secoes {
     pub const TECLADO: &str = "tela.teclado";
     pub const ACORDES: &str = "tela.acordes";
+    /// Leitura de partitura: nível, níveis liberados, mapa e histórico de acertos por nota.
+    pub const LEITURA: &str = "tela.leitura";
     pub const RITMOS: &str = "tela.ritmos";
     pub const RITMOS_PADRAO: &str = "tela.ritmos.padrao";
     pub const GRAVACAO: &str = "tela.gravacao";
@@ -56,9 +59,10 @@ pub mod secoes {
     /// A última tela aberta. Fica por último: o app só a grava depois das outras, para que uma
     /// mudança que cria "Meu perfil" já a leve junto.
     pub const APP: &str = "tela.app";
-    pub const TODAS: [&str; 12] = [
+    pub const TODAS: [&str; 13] = [
         TECLADO,
         ACORDES,
+        LEITURA,
         RITMOS,
         RITMOS_PADRAO,
         GRAVACAO,
@@ -150,6 +154,27 @@ pub fn retrato_acordes(a: &EstadoAcordes) -> String {
         .por("treino.mostrar_teclas", c.mostrar_teclas)
         .por("treino.tolerancia_ms", c.tolerancia_ms)
         .texto()
+}
+
+pub fn retrato_leitura(l: &EstadoLeitura) -> String {
+    Kv::novo()
+        .por("nivel", l.nivel)
+        .por("liberado", l.liberado)
+        .por("mapa_de_hoje", l.mapa_de_hoje)
+        .por("historico", l.historico_texto())
+        .texto()
+}
+
+pub fn aplicar_leitura(l: &mut EstadoLeitura, t: &str) {
+    let kv = Kv::de_texto(t);
+    let ultimo = NIVEIS.len() - 1;
+    l.liberado = kv.ler::<usize>("liberado").unwrap_or(0).min(ultimo);
+    let nivel = kv.ler::<usize>("nivel").unwrap_or(0).min(ultimo);
+    l.escolher_nivel(nivel);
+    l.mapa_de_hoje = kv.ler::<bool>("mapa_de_hoje").unwrap_or(true);
+    l.definir_historico(Historico::de_texto(
+        &kv.ler::<String>("historico").unwrap_or_default(),
+    ));
 }
 
 pub fn aplicar_acordes(a: &mut EstadoAcordes, t: &str) {

@@ -39,6 +39,9 @@ pub fn acoes(estado: &EstadoApp) -> Vec<Acao> {
         Acao::nova(ids::ACORDES, "Acordes e escalas")
             .icone("acordes")
             .dica("O que estou tocando, dicionário de acordes, escalas e desafio"),
+        Acao::nova(ids::LEITURA, "Leitura")
+            .icone("partitura")
+            .dica("Treino de leitura de partitura: a nota aparece na pauta e você toca a tecla exata"),
         Acao::nova(ids::EXERCICIOS, "Exercícios")
             .icone("exercicios")
             .dica("Dez exercícios progressivos com correção na hora e progresso salvo"),
@@ -125,7 +128,13 @@ pub fn abas() -> Vec<Aba> {
                 Grupo::novo(
                     "praticar",
                     "Praticar",
-                    &[ids::CURSOS, ids::EXERCICIOS, ids::ACORDES, ids::RITMOS],
+                    &[
+                        ids::CURSOS,
+                        ids::EXERCICIOS,
+                        ids::LEITURA,
+                        ids::ACORDES,
+                        ids::RITMOS,
+                    ],
                 )
                 .icone("exercicios")
                 .prioridade(9),
@@ -174,6 +183,7 @@ mod testes {
             ids::CALIBRACAO,
             ids::RITMOS,
             ids::ACORDES,
+            ids::LEITURA,
             ids::EXERCICIOS,
             ids::CURSOS,
             ids::GRAVACAO,
@@ -196,8 +206,8 @@ mod testes {
         }
         assert_eq!(
             l.len(),
-            34,
-            "16 do app e uma por tema: 10 do Design System e 8 do Piano"
+            35,
+            "17 do app e uma por tema: 10 do Design System e 8 do Piano"
         );
         let ids: HashSet<&str> = l.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids.len(), l.len());
