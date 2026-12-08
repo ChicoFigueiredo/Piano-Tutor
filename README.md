@@ -112,7 +112,48 @@ Para gerar o relatório de diagnóstico do equipamento, use o rótulo do PC:
 ./target/release/piano-tutor-diag --rotulo cerebro
 ```
 
-### 3. Ligar o REVAS KB-330
+### 3. Instalar como aplicativo
+
+Para usar o Piano Tutor como aplicativo do sistema (menu, ícone, lançador), sem rodar de dentro do repositório. Um comando compila, gera a **release pura** e instala para o seu usuário, sem sudo:
+
+```bash
+./scripts/release.sh
+```
+
+O script escolhe o instalador da plataforma. Por enquanto só existe o do Linux (`scripts/release/linux.sh`). No macOS, o `.app` sai de `scripts/empacotar-app-macos.sh`, ainda sem instalador. Windows ainda não tem.
+
+| Comando | O que faz |
+|---|---|
+| `./scripts/release.sh` | compila, gera a release pura e instala (o mesmo que `tudo`) |
+| `./scripts/release.sh compilar` | só o `cargo build --release` do app |
+| `./scripts/release.sh pacote` | só monta a release pura em `target/release-pura/` (pasta e `.tar.gz`) |
+| `./scripts/release.sh instalar` | instala a release pura já montada |
+| `./scripts/release.sh desinstalar` | remove o aplicativo; os seus dados e Lições ficam |
+
+**O app aberto:** a instalação fecha o Piano Tutor que estiver aberto e o reabre já na versão nova. Com `--nao-fechar`, ele continua aberto e a troca vale na próxima vez que você abrir. Com `--abrir`, o app abre no fim mesmo que estivesse fechado.
+
+**Release pura:** `target/release-pura/piano-tutor-<versão>-linux-<arquitetura>.tar.gz` leva só o necessário para usar: binário sem símbolos de depuração, ícone, Lições de fábrica, `instalar.sh`, `desinstalar.sh`, licenças e o arquivo `VERSAO` com o commit. Para instalar em outro PC Linux da mesma arquitetura, sem Rust nem repositório:
+
+```bash
+tar xzf piano-tutor-*-linux-*.tar.gz
+cd piano-tutor-*-linux-*/
+./instalar.sh
+```
+
+**Onde fica cada coisa:**
+
+| Caminho | Conteúdo |
+|---|---|
+| `~/.local/opt/piano-tutor/` | binário, ícone, `VERSAO`, Lições de fábrica (modelos) e `desinstalar.sh` |
+| `~/.local/bin/piano-tutor` | lançador, para abrir pelo terminal |
+| `~/.local/share/applications/piano-tutor.desktop` | entrada **Piano Tutor** no menu de aplicativos |
+| `~/.local/share/piano-tutor/` | seus dados: perfis, progresso, Cursos, SoundFont e as suas Lições |
+
+**Acesso às Lições:** as Lições de fábrica já vêm dentro do aplicativo. As suas ficam em `~/.local/share/piano-tutor/licoes/`, e o app lê os `.toml` que estiverem direto nessa pasta (subpastas não são lidas). Uma Lição sua com o mesmo `id` de uma de fábrica a substitui. Para começar, copie um modelo de `~/.local/opt/piano-tutor/licoes-de-fabrica/<trilha>/` para a sua pasta e edite. O formato está em [FORMATO-LICOES.md](docs/referencias/FORMATO-LICOES.md), também copiado para `~/.local/opt/piano-tutor/`. No menu, o botão direito no ícone do Piano Tutor oferece **Abrir a pasta das minhas Lições** e **Ver as Lições de fábrica (modelos)**. Reinstalar ou desinstalar nunca mexe em `~/.local/share/piano-tutor/`.
+
+**Recursos opcionais:** o instalador avisa, sem impedir a instalação, se faltar a `libmpv` (vídeos dos Cursos: `sudo apt install libmpv2`) ou o `piper` (voz do Professor falante, em `~/.local/bin`). O SoundFont é baixado pelo próprio app na primeira execução.
+
+### 4. Ligar o REVAS KB-330
 
 1. Ligue o teclado e conecte o USB direto no PC (evite hub; use cabo de dados, não só de carga).
 2. Confira que o Linux o enxerga: `amidi -l` e `aconnect -l` devem listar o KB-330. Se nem `lsusb` mostrar o aparelho, o problema é cabo, porta ou energia, não o app.
