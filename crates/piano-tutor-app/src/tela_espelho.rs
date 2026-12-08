@@ -48,7 +48,7 @@ pub fn desenhar_tela(ui: &mut Ui, e: &mut EstadoEspelho) {
 // Entrada do teclado do PC
 // ---------------------------------------------------------------------------------------------
 
-fn processar_teclado_do_pc(ui: &Ui, e: &mut EstadoEspelho) {
+pub(crate) fn processar_teclado_do_pc(ui: &Ui, e: &mut EstadoEspelho) {
     let focada = ui.input(|i| i.focused);
     if !focada {
         // Janela sem foco não recebe o "solta": soltar aqui evita nota presa.
