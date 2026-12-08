@@ -110,7 +110,7 @@ Exec="$lancador"
 Icon=piano-tutor
 StartupWMClass=piano-tutor
 Terminal=false
-Categories=Education;Music;Audio;
+Categories=Education;Music;
 Keywords=piano;música;midi;lições;partitura;
 Actions=minhas-licoes;licoes-de-fabrica;
 
