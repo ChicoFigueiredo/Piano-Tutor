@@ -49,6 +49,11 @@ pub fn desenhar_tela(ui: &mut Ui, e: &mut EstadoEspelho) {
 // ---------------------------------------------------------------------------------------------
 
 pub(crate) fn processar_teclado_do_pc(ui: &Ui, e: &mut EstadoEspelho) {
+    let quadro = ui.ctx().cumulative_pass_nr();
+    if e.quadro_pc_lido == Some(quadro) {
+        return; // já lido neste quadro (o teclado aparece mais de uma vez na tela)
+    }
+    e.quadro_pc_lido = Some(quadro);
     let focada = ui.input(|i| i.focused);
     if !focada {
         // Janela sem foco não recebe o "solta": soltar aqui evita nota presa.
@@ -317,10 +322,13 @@ fn desenhar_opcoes(ui: &mut Ui, e: &mut EstadoEspelho) {
 // Teclado
 // ---------------------------------------------------------------------------------------------
 
-/// Só o teclado (mouse incluso), para outras telas (Acordes, Ritmos, Calibração).
+/// O teclado (mouse e teclado do notebook inclusos), para outras telas (Acordes, Exercícios,
+/// Cursos, Player de Aula). As letras desenhadas nas teclas tocam aqui também; F1 abre a ajuda.
 pub fn desenhar_teclado_embutido(ui: &mut Ui, e: &mut EstadoEspelho) {
+    processar_teclado_do_pc(ui, e);
     let aviso = e.aviso_simulacao().is_some();
     desenhar_teclado(ui, e, aviso);
+    desenhar_ajuda(ui.ctx(), e);
 }
 /// Preferências visuais do teclado, guardadas na memória temporária do egui (valem para todas
 /// as telas que desenham o teclado).
@@ -612,6 +620,57 @@ mod testes {
         };
         quadro(&ctx, &mut e, vec![ctrl_f1]);
         assert!(!e.ajuda_aberta, "Ctrl+F1 é do Ribbon");
+    }
+
+    fn quadro_embutido(ctx: &Context, e: &mut EstadoEspelho, eventos: Vec<Event>) {
+        let entrada = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+            events: eventos,
+            ..Default::default()
+        };
+        ctx.run_ui(entrada, |ui| {
+            // Como a tela Acordes: botões antes e o teclado embutido (duas vezes, para provar
+            // que a nota não é lida em dobro).
+            let _ = ui.button("Dicionário de acordes");
+            desenhar_teclado_embutido(ui, e);
+            desenhar_teclado_embutido(ui, e);
+        })
+        .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn teclado_embutido_toca_pelo_teclado_do_notebook() {
+        let ctx = Context::default();
+        let mut e = EstadoEspelho::novo();
+        // Acorde de Dó maior: A (Dó) D (Mi) G (Sol) juntos.
+        quadro_embutido(
+            &ctx,
+            &mut e,
+            vec![
+                tecla_pc(Key::A, true),
+                tecla_pc(Key::D, true),
+                tecla_pc(Key::G, true),
+            ],
+        );
+        assert!(e.teclas().esta_ligada(n(60)));
+        assert!(e.teclas().esta_ligada(n(64)));
+        assert!(e.teclas().esta_ligada(n(67)));
+        assert_eq!(e.drenar_simulados().len(), 3, "cada nota uma vez só");
+        quadro_embutido(&ctx, &mut e, vec![tecla_pc(Key::F1, true)]);
+        assert!(
+            e.ajuda_aberta,
+            "F1 também abre a ajuda fora da tela Teclado"
+        );
+        quadro_embutido(
+            &ctx,
+            &mut e,
+            vec![
+                tecla_pc(Key::A, false),
+                tecla_pc(Key::D, false),
+                tecla_pc(Key::G, false),
+            ],
+        );
+        assert_eq!(e.teclas().quantidade(), 0);
     }
 
     #[test]
