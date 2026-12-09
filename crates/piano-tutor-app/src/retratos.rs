@@ -23,6 +23,7 @@ use crate::espelho::EstadoEspelho;
 use crate::gravacao::EstadoGravacao;
 use crate::leitura::{EstadoLeitura, Historico, NIVEIS};
 use crate::opcoes::Kv;
+use crate::ouvido::EstadoOuvido;
 use crate::player_aula::ModoAcompanhamento;
 use crate::revisao::{ESTADOS, Estado};
 use crate::ritmo::EstadoRitmo;
@@ -46,6 +47,8 @@ pub mod secoes {
     pub const ACORDES: &str = "tela.acordes";
     /// Leitura de partitura: nível, níveis liberados, mapa e histórico de acertos por nota.
     pub const LEITURA: &str = "tela.leitura";
+    /// Tocar de ouvido: nível, níveis liberados, tempo do acerto à mostra e histórico por nota.
+    pub const OUVIDO: &str = "tela.ouvido";
     pub const RITMOS: &str = "tela.ritmos";
     pub const RITMOS_PADRAO: &str = "tela.ritmos.padrao";
     pub const GRAVACAO: &str = "tela.gravacao";
@@ -59,10 +62,11 @@ pub mod secoes {
     /// A última tela aberta. Fica por último: o app só a grava depois das outras, para que uma
     /// mudança que cria "Meu perfil" já a leve junto.
     pub const APP: &str = "tela.app";
-    pub const TODAS: [&str; 13] = [
+    pub const TODAS: [&str; 14] = [
         TECLADO,
         ACORDES,
         LEITURA,
+        OUVIDO,
         RITMOS,
         RITMOS_PADRAO,
         GRAVACAO,
@@ -173,6 +177,30 @@ pub fn aplicar_leitura(l: &mut EstadoLeitura, t: &str) {
     l.escolher_nivel(nivel);
     l.mapa_de_hoje = kv.ler::<bool>("mapa_de_hoje").unwrap_or(true);
     l.definir_historico(Historico::de_texto(
+        &kv.ler::<String>("historico").unwrap_or_default(),
+    ));
+}
+
+pub fn retrato_ouvido(o: &EstadoOuvido) -> String {
+    Kv::novo()
+        .por("nivel", o.nivel)
+        .por("liberado", o.liberado)
+        .por("exibir_acerto_ms", o.exibir_acerto_ms)
+        .por("historico", o.historico_texto())
+        .texto()
+}
+
+pub fn aplicar_ouvido(o: &mut EstadoOuvido, t: &str) {
+    let kv = Kv::de_texto(t);
+    let ultimo = crate::ouvido::NIVEIS.len() - 1;
+    o.liberado = kv.ler::<usize>("liberado").unwrap_or(0).min(ultimo);
+    let nivel = kv.ler::<usize>("nivel").unwrap_or(0).min(ultimo);
+    o.escolher_nivel(nivel);
+    o.definir_exibir_acerto(
+        kv.ler::<u32>("exibir_acerto_ms")
+            .unwrap_or(crate::ouvido::EXIBIR_ACERTO_PADRAO_MS),
+    );
+    o.definir_historico(Historico::de_texto(
         &kv.ler::<String>("historico").unwrap_or_default(),
     ));
 }

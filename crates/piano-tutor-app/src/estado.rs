@@ -119,6 +119,9 @@ pub const ROTA_ACORDES: &str = "acordes";
 /// Rota da Leitura de partitura (treino de leitura na pauta dupla).
 pub const ROTA_LEITURA: &str = "leitura";
 
+/// Rota do treino de tocar de Ouvido.
+pub const ROTA_OUVIDO: &str = "ouvido";
+
 /// Rota dos Cursos (M4): Curso de fábrica e Cursos de tutor instalados.
 pub const ROTA_CURSOS: &str = "cursos";
 
@@ -146,6 +149,7 @@ pub mod ids {
     pub const RITMOS: &str = "piano.ritmos";
     pub const ACORDES: &str = "piano.acordes";
     pub const LEITURA: &str = "piano.leitura";
+    pub const OUVIDO: &str = "piano.ouvido";
     pub const EXERCICIOS: &str = "piano.exercicios";
     pub const GRAVACAO: &str = "piano.gravacao";
     pub const PARTITURA: &str = "piano.partitura";
@@ -267,6 +271,9 @@ impl EstadoApp {
         }
         if id == ids::LEITURA {
             return Some(Efeito::AbrirRota(ROTA_LEITURA));
+        }
+        if id == ids::OUVIDO {
+            return Some(Efeito::AbrirRota(ROTA_OUVIDO));
         }
         if id == ids::PANICO {
             return Some(Efeito::Panico);

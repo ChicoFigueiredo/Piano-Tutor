@@ -14,6 +14,9 @@ const CLAVE_SOL: char = '\u{E050}';
 const CLAVE_FA: char = '\u{E062}';
 /// Semibreve (SMuFL `noteheadWhole`).
 const SEMIBREVE: char = '\u{E0A2}';
+/// Sustenido e bemol (SMuFL `accidentalSharp`, `accidentalFlat`), para as teclas pretas.
+const SUSTENIDO: char = '\u{E262}';
+const BEMOL: char = '\u{E260}';
 /// Meia largura da semibreve, em espaços.
 const MEIA_CABECA: f32 = 0.84;
 
@@ -139,7 +142,9 @@ pub fn desenhar(
     );
 
     for n in notas {
-        let Some(d) = diatonica(n.midi) else { continue };
+        let Some((d, acidente)) = grafia(n.midi) else {
+            continue;
+        };
         let x = geo.x(n.x);
         let y = geo.y(n.pauta, d);
         let base = match n.pauta {
@@ -174,6 +179,9 @@ pub fn desenhar(
             1.0,
             n.cor,
         );
+        if let Some(a) = acidente {
+            pintar_glifo(&painter, pos2(x - 2.6 * esp, y), esp, a, 1.0, n.cor);
+        }
         if let Some(t) = &n.legenda {
             painter.text(
                 pos2(x, rect.bottom() - 0.3 * esp),
@@ -197,13 +205,25 @@ pub fn desenhar(
 }
 
 /// Ponto central de uma nota (para testes de geometria).
+/// Posição diatônica e acidente de uma nota: as naturais sem acidente; das pretas, Mi♭ e Si♭
+/// com bemol (a grafia usual) e as outras com sustenido.
+pub fn grafia(m: u8) -> Option<(i32, Option<char>)> {
+    if let Some(d) = diatonica(m) {
+        return Some((d, None));
+    }
+    match m % 12 {
+        3 | 10 => Some((diatonica(m.checked_add(1)?)?, Some(BEMOL))),
+        _ => Some((diatonica(m.checked_sub(1)?)?, Some(SUSTENIDO))),
+    }
+}
+
 pub fn centro(rect: Rect, esp: f32, n: &NotaDesenhada) -> Option<Pos2> {
     let geo = Geo {
         rect,
         esp,
         x0: rect.left() + LARGURA_CLAVES * esp,
     };
-    Some(pos2(geo.x(n.x), geo.y(n.pauta, diatonica(n.midi)?)))
+    Some(pos2(geo.x(n.x), geo.y(n.pauta, grafia(n.midi)?.0)))
 }
 
 #[cfg(test)]
@@ -240,5 +260,14 @@ mod testes {
         assert_eq!(y(60, Pauta::Fa), base_fa - 50.0);
         // As notas extremas cabem no retângulo.
         assert!(y(84, Pauta::Sol) > 0.0 && y(36, Pauta::Fa) < rect.bottom());
+    }
+
+    #[test]
+    fn pretas_ganham_sustenido_ou_bemol() {
+        assert_eq!(grafia(60), Some((35, None)));
+        assert_eq!(grafia(61), Some((35, Some(SUSTENIDO))));
+        assert_eq!(grafia(66), Some((38, Some(SUSTENIDO))));
+        assert_eq!(grafia(70), Some((41, Some(BEMOL))), "Si♭ na linha do Si");
+        assert_eq!(grafia(63), Some((37, Some(BEMOL))), "Mi♭ na linha do Mi");
     }
 }

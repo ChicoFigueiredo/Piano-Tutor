@@ -10,6 +10,10 @@ pub const CONTROLE_INSTRUMENTO: &str = "piano.seletor-instrumento";
 
 /// Id do seletor da nomenclatura dos dedos (números ou letras) desenhado pelo app no Ribbon.
 pub const CONTROLE_DEDOS: &str = "piano.seletor-dedos";
+/// Ajuste do treino de Ouvido (aba contextual): por quanto tempo o acerto fica à mostra.
+pub const CONTROLE_OUVIDO: &str = "piano.ajuste-ouvido";
+/// Aba contextual do treino de Ouvido.
+pub const ABA_OUVIDO: &str = "piano.aba.ouvido";
 
 /// Id do seletor de perfil de preferências (com "De fábrica"), desenhado pelo app no Ribbon.
 pub const CONTROLE_PERFIL: &str = "piano.seletor-perfil";
@@ -42,6 +46,9 @@ pub fn acoes(estado: &EstadoApp) -> Vec<Acao> {
         Acao::nova(ids::LEITURA, "Leitura")
             .icone("partitura")
             .dica("Treino de leitura de partitura: a nota aparece na pauta e você toca a tecla exata"),
+        Acao::nova(ids::OUVIDO, "Ouvido")
+            .icone("volume")
+            .dica("Tocar de ouvido: o computador toca uma nota e você a acha no teclado, sem ver nada"),
         Acao::nova(ids::EXERCICIOS, "Exercícios")
             .icone("exercicios")
             .dica("Dez exercícios progressivos com correção na hora e progresso salvo"),
@@ -87,6 +94,17 @@ pub fn acoes(estado: &EstadoApp) -> Vec<Acao> {
 }
 
 /// As abas do Ribbon: Início e Exibir. As ações `casca.*` são da casca.
+/// Aba contextual do treino de Ouvido: aparece só com a tela Ouvido aberta.
+pub fn aba_ouvido(visivel: bool) -> Aba {
+    Aba::nova(ABA_OUVIDO, "Ouvido", "U")
+        .contextual(visivel)
+        .grupo(
+            Grupo::novo("ouvido-acerto", "Acerto à mostra", &[])
+                .com_controle(CONTROLE_OUVIDO)
+                .icone("volume"),
+        )
+}
+
 pub fn abas() -> Vec<Aba> {
     // Três grupos de tema: os do Design System, os clássicos do Piano (Temas de compatibilidade)
     // e os de alto contraste AAA (dos dois catálogos).
@@ -132,6 +150,7 @@ pub fn abas() -> Vec<Aba> {
                         ids::CURSOS,
                         ids::EXERCICIOS,
                         ids::LEITURA,
+                        ids::OUVIDO,
                         ids::ACORDES,
                         ids::RITMOS,
                     ],
@@ -184,6 +203,7 @@ mod testes {
             ids::RITMOS,
             ids::ACORDES,
             ids::LEITURA,
+            ids::OUVIDO,
             ids::EXERCICIOS,
             ids::CURSOS,
             ids::GRAVACAO,
@@ -206,8 +226,8 @@ mod testes {
         }
         assert_eq!(
             l.len(),
-            35,
-            "17 do app e uma por tema: 10 do Design System e 8 do Piano"
+            36,
+            "18 do app e uma por tema: 10 do Design System e 8 do Piano"
         );
         let ids: HashSet<&str> = l.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids.len(), l.len());
