@@ -48,7 +48,7 @@ pub fn desenhar_tela(ui: &mut Ui, e: &mut EstadoEspelho) {
 // Entrada do teclado do PC
 // ---------------------------------------------------------------------------------------------
 
-fn processar_teclado_do_pc(ui: &Ui, e: &mut EstadoEspelho) {
+pub(crate) fn processar_teclado_do_pc(ui: &Ui, e: &mut EstadoEspelho) {
     let quadro = ui.ctx().cumulative_pass_nr();
     if e.quadro_pc_lido == Some(quadro) {
         return; // já lido neste quadro (o teclado aparece mais de uma vez na tela)

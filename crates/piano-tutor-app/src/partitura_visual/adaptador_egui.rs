@@ -265,7 +265,14 @@ pub fn pintar_itens(
 
 /// Pinta um glifo da Bravura com a origem da linha de base em `alvo`. Sem a família `Bravura`
 /// nas fontes do contexto (a casca a registra na partida), cai no algarismo comum.
-fn pintar_glifo(painter: &Painter, alvo: Pos2, esp: f32, c: char, escala: f32, cor: Color32) {
+pub(crate) fn pintar_glifo(
+    painter: &Painter,
+    alvo: Pos2,
+    esp: f32,
+    c: char,
+    escala: f32,
+    cor: Color32,
+) {
     let corpo = bravura::CORPO_EM_SP * esp * escala;
     if !(corpo.is_finite() && corpo > 0.05) {
         return;

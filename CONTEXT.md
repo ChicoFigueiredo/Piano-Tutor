@@ -116,6 +116,22 @@ _Evitar_: sessão
 Registro MIDI de uma execução (um take), sem quantização.
 _Evitar_: sessão, partitura
 
+**Leitura**:
+Tela de treino de leitura de partitura (no Ribbon, grupo Praticar): a pauta dupla mostra uma nota (ou duas, uma em cada mão) e o aluno toca a tecla exata no teclado MIDI. É teste cego: o nome e a tecla só aparecem depois de um erro, junto da nota tocada em vermelho. Nota certa na oitava errada é erro. A nota errada volta na fila depois de 2 ou 3 outras; o sorteio prefere as notas que o aluno mais erra ou demora; a primeira Rodada do dia começa pelas três mais erradas dos dias anteriores (aquecimento). Decidido com o titular em 2026-12-08.
+_Evitar_: leitura à primeira vista (é um objetivo, não a tela), solfejo, ditado
+
+**Rodada**:
+Vinte perguntas seguidas da Leitura, contando as repetições da fila de erros, terminadas num resumo (acertos, lentos, erros, tempo médio, notas erradas). Com 90% de acertos dentro do limite de tempo do nível, o nível seguinte é liberado e vira o atual; o aluno pode escolher qualquer nível a qualquer hora. Acerto acima do limite (3 s, depois 2 s e 1 s) é **lento** e não conta para subir. Rodada com nota do teclado do notebook ou do mouse vale como treino: não sobe nível nem entra no histórico.
+_Evitar_: sessão (que é o período inteiro de uso), lição
+
+**Notas-âncora**:
+Notas de referência por onde a Leitura começa em cada clave e de onde ela expande, nível a nível, para as vizinhas: Dó central, Sol da clave de sol, Dó do 3º espaço e Dó agudo; Dó grave, Dó do 2º espaço da clave de fá, Fá da clave de fá e Dó central.
+
+**Mapa de erros**:
+Pauta dupla com a escala natural do Dó grave ao Dó agudo, cada nota colorida pela taxa de erro (verde, amarelo, vermelho; cinza sem dados), de hoje ou acumulada, salva no perfil com o histórico por dia (60 dias).
+
+Escada da Leitura, em entregas: 1ª (feita) notas naturais sem tempo, clave de sol, depois de fá, depois as duas alternadas e por fim as duas mãos juntas; depois acidentes avulsos (♯ ♭ ♮) e então armadura de clave pelo ciclo das quintas; depois acordes (tríades fechadas, inversões, tétrades; vale só com todas as notas juntas, sem nota a mais); depois ritmo com metrônomo (semibreve, mínima e semínima; depois colcheias e pausas; depois pontuadas e ligaduras), em que o erro não para o andamento e a nota volta na fila; por fim a sequência de um compasso com cursor e duas linhas, para ler adiante.
+
 ### Preferências
 
 **Perfil**:
