@@ -25,14 +25,15 @@ use crate::dedos::{NOMENCLATURAS, NomenclaturaDedos};
 use crate::espelho::EstadoEspelho;
 use crate::estado::{
     Efeito, EstadoApp, ROTA_ACORDES, ROTA_CALIBRACAO, ROTA_CURSOS, ROTA_EXERCICIOS, ROTA_GRAVACAO,
-    ROTA_LEITURA, ROTA_MONITOR, ROTA_PARTITURA, ROTA_RITMOS, ROTA_TECLADO, ROTA_TIMBRES,
-    TEMA_PADRAO, VERSAO, ids,
+    ROTA_LEITURA, ROTA_MONITOR, ROTA_OUVIDO, ROTA_PARTITURA, ROTA_RITMOS, ROTA_TECLADO,
+    ROTA_TIMBRES, TEMA_PADRAO, VERSAO, ids,
 };
 use crate::exercicios::EstadoExercicios;
 use crate::gravacao::EstadoGravacao;
 use crate::leitura::{Entrada as EntradaLeitura, EstadoLeitura};
 use crate::monitor::{EstadoMonitor, pasta_de_sessoes_do_ambiente};
 use crate::mpv::{ExecutorReal, Midia};
+use crate::ouvido::EstadoOuvido;
 use crate::perfis::{ARQUIVO_BANCO, BancoPreferencias, Gravacao, Perfil, secoes};
 use crate::preferencias::{PreferenciasExibicao, PreferenciasPartitura, PreferenciasSom};
 use crate::professor::Professor;
@@ -50,7 +51,8 @@ use crate::tela_revisao::{self, EstadoRevisao, ROTA_REVISAO};
 use crate::tela_timbres::{AcaoTimbres, EstadoTimbres};
 use crate::{TEMAS_JSON, TOKENS_JSON};
 use crate::{
-    tela_acordes, tela_calibracao, tela_cursos, tela_exercicios, tela_leitura, tela_ritmos,
+    tela_acordes, tela_calibracao, tela_cursos, tela_exercicios, tela_leitura, tela_ouvido,
+    tela_ritmos,
 };
 use crate::{tela_espelho, tela_monitor, tela_timbres};
 use bancada_casca::casca::Preferencias;
@@ -74,7 +76,7 @@ const ROTA_INICIO: &str = "inicio";
 const ROTA_SOBRE: &str = "sobre";
 
 /// Telas que o app reabre na próxima abertura (a Calibração e o Sobre ficam de fora).
-const ROTAS_LEMBRADAS: [&str; 12] = [
+const ROTAS_LEMBRADAS: [&str; 13] = [
     ROTA_INICIO,
     ROTA_TECLADO,
     ROTA_MONITOR,
@@ -82,6 +84,7 @@ const ROTAS_LEMBRADAS: [&str; 12] = [
     ROTA_RITMOS,
     ROTA_ACORDES,
     ROTA_LEITURA,
+    ROTA_OUVIDO,
     ROTA_EXERCICIOS,
     ROTA_PARTITURA,
     ROTA_GRAVACAO,
@@ -170,6 +173,8 @@ pub struct AppPianoTutor {
     pub acordes: EstadoAcordes,
     /// Treino de leitura de partitura (níveis, rodada e histórico do perfil).
     pub leitura: EstadoLeitura,
+    /// Treino de tocar de ouvido (níveis, rodada e histórico do perfil).
+    pub ouvido: EstadoOuvido,
     /// Exercícios progressivos (F05).
     pub exercicios: EstadoExercicios,
     /// Gravação e reprodução (F06).
@@ -329,6 +334,7 @@ impl AppPianoTutor {
             ritmo: EstadoRitmo::novo(pasta_dados.clone()),
             acordes: EstadoAcordes::default(),
             leitura: EstadoLeitura::default(),
+            ouvido: EstadoOuvido::default(),
             exercicios: EstadoExercicios::novo(pasta_dados.clone()),
             gravacao: EstadoGravacao::novo(pasta_dados.clone()),
             partitura,
@@ -373,6 +379,7 @@ impl AppPianoTutor {
             s::TECLADO => r::retrato_teclado(&self.espelho),
             s::ACORDES => r::retrato_acordes(&self.acordes),
             s::LEITURA => r::retrato_leitura(&self.leitura),
+            s::OUVIDO => r::retrato_ouvido(&self.ouvido),
             s::RITMOS => r::retrato_ritmos(&mut self.ritmo),
             s::RITMOS_PADRAO => r::retrato_padrao(&self.ritmo),
             s::GRAVACAO => r::retrato_gravacao(&self.gravacao),
@@ -412,6 +419,7 @@ impl AppPianoTutor {
                 s::TECLADO => r::aplicar_teclado(&mut self.espelho, &t),
                 s::ACORDES => r::aplicar_acordes(&mut self.acordes, &t),
                 s::LEITURA => r::aplicar_leitura(&mut self.leitura, &t),
+                s::OUVIDO => r::aplicar_ouvido(&mut self.ouvido, &t),
                 s::RITMOS => r::aplicar_ritmos(&mut self.ritmo, &t),
                 s::RITMOS_PADRAO => r::aplicar_padrao(&mut self.ritmo, &t),
                 s::GRAVACAO => r::aplicar_gravacao(&mut self.gravacao, &t),
@@ -1039,6 +1047,12 @@ impl AppPianoTutor {
                         self.leitura
                             .nota(nota.numero(), agora, EntradaLeitura::Midi);
                     }
+                    if self.rota_atual == ROTA_OUVIDO
+                        && let EventoMidi::NotaLigada { nota, .. } = ev
+                    {
+                        let agora = self.som.agora_ns();
+                        self.ouvido.nota(nota.numero(), agora, EntradaLeitura::Midi);
+                    }
                     if self.rota_atual == ROTA_PARTITURA {
                         match ev {
                             EventoMidi::NotaLigada {
@@ -1093,6 +1107,10 @@ impl AppPianoTutor {
             }
             if self.rota_atual == ROTA_LEITURA && ev.acao == AcaoTecla::Ligar {
                 self.leitura
+                    .nota(ev.nota.numero(), agora, EntradaLeitura::Simulada);
+            }
+            if self.rota_atual == ROTA_OUVIDO && ev.acao == AcaoTecla::Ligar {
+                self.ouvido
                     .nota(ev.nota.numero(), agora, EntradaLeitura::Simulada);
             }
             if self.rota_atual == ROTA_PARTITURA {
@@ -1388,7 +1406,9 @@ impl AppCasca for AppPianoTutor {
     }
 
     fn abas(&self) -> Vec<Aba> {
-        acoes::abas()
+        let mut abas = acoes::abas();
+        abas.push(acoes::aba_ouvido(self.rota_atual == ROTA_OUVIDO));
+        abas
     }
 
     fn navegacao(&self) -> Vec<GrupoNavegacao> {
@@ -1403,6 +1423,7 @@ impl AppCasca for AppPianoTutor {
                     self.item_cursos(),
                     ItemNavegacao::novo(ROTA_EXERCICIOS, "Exercícios", "exercicios"),
                     ItemNavegacao::novo(ROTA_LEITURA, "Leitura", "partitura"),
+                    ItemNavegacao::novo(ROTA_OUVIDO, "Ouvido", "volume"),
                     ItemNavegacao::novo(ROTA_ACORDES, "Acordes e escalas", "acordes"),
                     ItemNavegacao::novo(ROTA_RITMOS, "Ritmos", "ritmos"),
                     ItemNavegacao::novo(ROTA_GRAVACAO, "Gravar e ouvir", "gravar"),
@@ -1457,6 +1478,7 @@ impl AppCasca for AppPianoTutor {
             ROTA_RITMOS => vec![inicio(), Elo::texto("Ritmos")],
             ROTA_ACORDES => vec![inicio(), Elo::texto("Acordes e escalas")],
             ROTA_LEITURA => vec![inicio(), Elo::texto("Leitura de partitura")],
+            ROTA_OUVIDO => vec![inicio(), Elo::texto("Tocar de ouvido")],
             ROTA_EXERCICIOS => vec![inicio(), Elo::texto("Exercícios")],
             ROTA_GRAVACAO => vec![inicio(), Elo::texto("Gravar e ouvir")],
             ROTA_PARTITURA => vec![inicio(), Elo::texto("Partitura")],
@@ -1511,8 +1533,13 @@ impl AppCasca for AppPianoTutor {
             ROTA_EXERCICIOS,
             ROTA_CURSOS,
             ROTA_LEITURA,
+            ROTA_OUVIDO,
         ];
-        if tela != ROTA_ACORDES && tela != ROTA_EXERCICIOS && tela != ROTA_LEITURA {
+        if tela != ROTA_ACORDES
+            && tela != ROTA_EXERCICIOS
+            && tela != ROTA_LEITURA
+            && tela != ROTA_OUVIDO
+        {
             self.espelho.limpar_guias();
         }
         if !com_teclado.contains(&tela.as_str()) {
@@ -1570,6 +1597,9 @@ impl AppCasca for AppPianoTutor {
                 self.executar_acoes_cursos(ui.ctx(), acoes);
             }
             ROTA_RITMOS => tela_ritmos::desenhar_tela(ui, &mut self.ritmo, &mut self.som),
+            ROTA_OUVIDO => {
+                tela_ouvido::desenhar_tela(ui, &mut self.ouvido, &mut self.espelho, &mut self.som);
+            }
             ROTA_LEITURA => {
                 tela_leitura::desenhar_tela(
                     ui,
@@ -1673,6 +1703,10 @@ impl AppCasca for AppPianoTutor {
             } else {
                 ui.horizontal_top(|ui| self.desenhar_controle_dedos(ui, false));
             }
+            return;
+        }
+        if id == acoes::CONTROLE_OUVIDO {
+            tela_ouvido::desenhar_controle_ribbon(ui, &mut self.ouvido, compacto);
             return;
         }
         if id != acoes::CONTROLE_INSTRUMENTO {

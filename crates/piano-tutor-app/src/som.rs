@@ -697,6 +697,29 @@ impl ServicoSom {
         }
     }
 
+    /// Toca notas no canal principal, com o instrumento escolhido no ribbon (e não o timbre das
+    /// demonstrações): o treino de Ouvido usa este, para o aluno ouvir o mesmo som que toca.
+    pub fn tocar_no_timbre_principal(
+        &mut self,
+        notas: &[NotaMidi],
+        inicio_ns: u64,
+        duracao: Duration,
+    ) {
+        let fim = inicio_ns.saturating_add(u64::try_from(duracao.as_nanos()).unwrap_or(u64::MAX));
+        let c = canal(CANAL_PRINCIPAL);
+        for n in notas {
+            self.agendar(
+                inicio_ns,
+                Acao::NotaLigada {
+                    canal: c,
+                    nota: *n,
+                    velocidade: 96,
+                },
+            );
+            self.agendar(fim, Acao::NotaDesligada { canal: c, nota: *n });
+        }
+    }
+
     /// Configuração atual do teclado (divisão, camada, transposição, efeitos).
     pub fn config_teclado(&self) -> ConfigTeclado {
         self.config
