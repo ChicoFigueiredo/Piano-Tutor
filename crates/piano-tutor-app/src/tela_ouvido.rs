@@ -6,7 +6,8 @@ use crate::espelho::EstadoEspelho;
 use crate::leitura::{Pauta, dia_de_hoje, nome};
 use crate::ouvido::{
     APROVEITAMENTO_PARA_SUBIR, AUDICOES_MAXIMAS, DURACAO_SOM_MS, EXIBIR_ACERTO_MAX_MS,
-    EXIBIR_ACERTO_MIN_MS, EstadoOuvido, Fase, ITENS_POR_RODADA, NIVEIS, Resultado, pontos_em_texto,
+    EXIBIR_ACERTO_MIN_MS, EstadoOuvido, Fase, ITENS_POR_RODADA, NIVEIS, Resultado, intervalo_de,
+    nome_do_intervalo, pontos_em_texto,
 };
 use crate::pauta_leitura::{self, NotaDesenhada};
 use crate::som::ServicoSom;
@@ -30,14 +31,60 @@ fn faixa_do_teclado(espelho: &EstadoEspelho) -> RangeInclusive<u8> {
     t.nota_mais_grave()..=t.nota_mais_aguda()
 }
 
-/// Toca o que a lógica pediu, no instrumento do ribbon.
+/// Distância entre as notas de um som em sequência (o intervalo), e quanto cada uma dura.
+const PASSO_SEQUENCIA_MS: u64 = 700;
+const DURACAO_NA_SEQUENCIA_MS: u64 = 650;
+
+/// Toca o que a lógica pediu, no instrumento do ribbon: uma nota, ou as do intervalo em seguida.
 fn tocar_pendentes(o: &mut EstadoOuvido, som: &mut ServicoSom) {
     let agora = som.agora_ns();
-    for m in o.sons_a_tocar() {
-        if let Some(n) = NotaMidi::nova(m) {
-            som.tocar_no_timbre_principal(&[n], agora, Duration::from_millis(DURACAO_SOM_MS));
+    for sequencia in o.sons_a_tocar() {
+        let duracao = if sequencia.len() > 1 {
+            DURACAO_NA_SEQUENCIA_MS
+        } else {
+            DURACAO_SOM_MS
+        };
+        for (k, m) in sequencia.iter().enumerate() {
+            if let Some(n) = NotaMidi::nova(*m) {
+                let inicio = agora + k as u64 * PASSO_SEQUENCIA_MS * 1_000_000;
+                som.tocar_no_timbre_principal(&[n], inicio, Duration::from_millis(duracao));
+            }
         }
     }
+}
+
+/// Um som em palavras: "Mi4", ou "Dó4 → Mi4 (3ª maior subindo)".
+pub fn descrever(alvo: &[u8], nomes: ConfigNomes) -> String {
+    match intervalo_de(alvo) {
+        Some((s, sobe)) => format!(
+            "{} → {} ({} {})",
+            nome(alvo[0], nomes),
+            nome(alvo[1], nomes),
+            nome_do_intervalo(s),
+            if sobe { "subindo" } else { "descendo" }
+        ),
+        None => alvo
+            .iter()
+            .map(|m| nome(*m, nomes))
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+/// As notas de um som na pauta, lado a lado entre `x0` e `x1`.
+fn notas_na_pauta(alvo: &[u8], x0: f32, x1: f32, cor: Color32) -> Vec<NotaDesenhada> {
+    let n = alvo.len();
+    alvo.iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let x = if n == 1 {
+                (x0 + x1) / 2.0
+            } else {
+                x0 + (x1 - x0) * i as f32 / (n - 1) as f32
+            };
+            nota_na_pauta(*m, x, cor, None)
+        })
+        .collect()
 }
 
 pub fn desenhar_tela(
@@ -54,9 +101,10 @@ pub fn desenhar_tela(
         ui.ctx().request_repaint_after(Duration::from_millis(40));
     }
     // Sem indicadores: a tecla só acende no acerto e na revelação.
-    match (&o.fase, o.alvo) {
-        (Fase::Acertou { .. } | Fase::Revelando { .. }, Some(m)) => {
-            espelho.definir_guias(NotaMidi::nova(m).into_iter().collect(), Vec::new());
+    match &o.fase {
+        Fase::Acertou { .. } | Fase::Revelando { .. } => {
+            let guias = o.alvo.iter().filter_map(|m| NotaMidi::nova(*m)).collect();
+            espelho.definir_guias(guias, Vec::new());
         }
         _ => espelho.limpar_guias(),
     }
@@ -253,17 +301,27 @@ fn desenhar_pergunta(ui: &mut Ui, o: &EstadoOuvido, nomes: ConfigNomes) {
                 );
             });
         }
-        Fase::Pergunta { audicoes, .. } => {
-            let sub = format!(
+        Fase::Pergunta {
+            audicoes, tocadas, ..
+        } => {
+            let mut sub = format!(
                 "Ouvindo: {}ª de {} vezes · vale {} ponto · Espaço repete agora",
                 audicoes,
                 AUDICOES_MAXIMAS,
                 pontos_em_texto(crate::ouvido::quartos(*audicoes)),
             );
-            let titulo = if o.alvo_e_repeticao {
-                "De novo: esta você errou há pouco"
-            } else {
-                "Que nota é esta?"
+            if o.alvo.len() > 1 {
+                sub = format!(
+                    "Toque as {} notas na ordem ({} de {} certas) · {sub}",
+                    o.alvo.len(),
+                    tocadas,
+                    o.alvo.len()
+                );
+            }
+            let titulo = match (o.alvo_e_repeticao, o.alvo.len() > 1) {
+                (true, _) => "De novo: este você errou há pouco",
+                (false, true) => "Que intervalo é este?",
+                (false, false) => "Que nota é esta?",
             };
             ui.vertical_centered(|ui| painel_cinza(ui, largura, titulo, &sub));
             ui.label(
@@ -277,13 +335,15 @@ fn desenhar_pergunta(ui: &mut Ui, o: &EstadoOuvido, nomes: ConfigNomes) {
             ui.vertical_centered(|ui| painel_cinza(ui, largura, " ", "Próximo som…"));
         }
         Fase::Acertou { .. } => {
-            let Some(m) = o.alvo else { return };
+            if o.alvo.is_empty() {
+                return;
+            }
             let linha = match o.respostas.last().map(|r| &r.resultado) {
                 Some(Resultado::Acerto {
                     quartos, audicoes, ..
                 }) => format!(
                     "Certo! {} · {} ponto{} (ouviu {} vez{})",
-                    nome(m, nomes),
+                    descrever(&o.alvo, nomes),
                     pontos_em_texto(*quartos),
                     if *quartos == 4 { "" } else { "s" },
                     audicoes,
@@ -291,41 +351,38 @@ fn desenhar_pergunta(ui: &mut Ui, o: &EstadoOuvido, nomes: ConfigNomes) {
                 ),
                 _ => String::new(),
             };
+            let mut desenho = notas_na_pauta(&o.alvo, 0.35, 0.65, verde);
+            if let Some(d) = desenho.first_mut() {
+                d.marca = Some(descrever(&o.alvo, nomes));
+            }
             ui.vertical_centered(|ui| {
-                pauta_leitura::desenhar(
-                    ui,
-                    largura,
-                    ESP,
-                    tinta,
-                    &[nota_na_pauta(m, 0.5, verde, Some(nome(m, nomes)))],
-                );
+                pauta_leitura::desenhar(ui, largura, ESP, tinta, &desenho);
             });
             ui.label(RichText::new(linha).size(18.0).color(verde));
         }
         Fase::Revelando { tocada, .. } => {
-            let Some(m) = o.alvo else { return };
-            let mut desenho = vec![nota_na_pauta(
-                m,
-                0.3,
-                verde,
-                Some(format!("era {}", nome(m, nomes))),
-            )];
+            if o.alvo.is_empty() {
+                return;
+            }
+            let certo = descrever(&o.alvo, nomes);
+            let mut desenho = notas_na_pauta(&o.alvo, 0.2, 0.5, verde);
+            if let Some(d) = desenho.first_mut() {
+                d.marca = Some(format!("era {certo}"));
+            }
             let linha = if let Some(t) = tocada {
                 desenho.push(nota_na_pauta(
                     *t,
-                    0.7,
+                    0.85,
                     vermelho,
                     Some(format!("você tocou {}", nome(*t, nomes))),
                 ));
                 format!(
-                    "Era {}; você tocou {}. A tecla certa está acesa e o som toca mais uma vez. Enter continua.",
-                    nome(m, nomes),
+                    "Era {certo}; você tocou {}. A resposta está acesa e o som toca mais uma vez. Enter continua.",
                     nome(*t, nomes)
                 )
             } else {
                 format!(
-                    "Era {}. A tecla certa está acesa e o som toca mais uma vez. Enter continua.",
-                    nome(m, nomes)
+                    "Era {certo}. A resposta está acesa e o som toca mais uma vez. Enter continua."
                 )
             };
             ui.vertical_centered(|ui| {
@@ -370,7 +427,7 @@ fn desenhar_resumo(ui: &mut Ui, o: &EstadoOuvido, nomes: ConfigNomes) {
             r.de_primeira, r.tres_quartos, r.meio, r.erros, r.esgotados
         ));
         if !r.erradas.is_empty() {
-            let n: Vec<String> = r.erradas.iter().map(|m| nome(*m, nomes)).collect();
+            let n: Vec<String> = r.erradas.iter().map(|a| descrever(a, nomes)).collect();
             ui.label(format!("Para treinar: {}.", n.join(", ")));
         }
         if r.simulada {
@@ -397,8 +454,25 @@ fn desenhar_resumo(ui: &mut Ui, o: &EstadoOuvido, nomes: ConfigNomes) {
 }
 
 fn desenhar_mais_erradas(ui: &mut Ui, o: &EstadoOuvido, nomes: ConfigNomes) {
-    ui.label(RichText::new("Notas que mais custam").strong().size(16.0));
-    let stats = o.historico.por_nota(None);
+    let intervalos = o.de_intervalo();
+    let titulo = if intervalos {
+        "Intervalos que mais custam"
+    } else {
+        "Notas que mais custam"
+    };
+    ui.label(RichText::new(titulo).strong().size(16.0));
+    let stats = if intervalos {
+        o.historico_intervalos.por_nota(None)
+    } else {
+        o.historico.por_nota(None)
+    };
+    let rotulo = |k: u8| {
+        if intervalos {
+            nome_do_intervalo(k).to_owned()
+        } else {
+            nome(k, nomes)
+        }
+    };
     let mut piores: Vec<(u8, f32, u32)> = stats
         .iter()
         .filter(|(_, c)| c.erros + c.lentos > 0)
@@ -414,7 +488,7 @@ fn desenhar_mais_erradas(ui: &mut Ui, o: &EstadoOuvido, nomes: ConfigNomes) {
     piores.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.cmp(&a.2)));
     if piores.is_empty() {
         ui.label(
-            RichText::new("Ainda sem dados: aparecem aqui as notas que você erra ou só acerta ouvindo de novo.")
+            RichText::new("Ainda sem dados: aparecem aqui os sons que você erra ou só acerta ouvindo de novo.")
                 .color(crate::cores::texto_suave(ui.ctx())),
         );
         return;
@@ -422,7 +496,7 @@ fn desenhar_mais_erradas(ui: &mut Ui, o: &EstadoOuvido, nomes: ConfigNomes) {
     let t: Vec<String> = piores
         .iter()
         .take(6)
-        .map(|(m, taxa, _)| format!("{} ({:.0}%)", nome(*m, nomes), taxa * 100.0))
+        .map(|(m, taxa, _)| format!("{} ({:.0}%)", rotulo(*m), taxa * 100.0))
         .collect();
     ui.label(format!("{}.", t.join(", ")));
 }

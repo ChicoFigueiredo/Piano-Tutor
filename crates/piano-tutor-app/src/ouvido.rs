@@ -6,8 +6,8 @@
 //! fila depois de 2 ou 3 outras. Rodadas de 20; com 85% dos pontos o nível seguinte é liberado.
 //! Decisões: CONTEXT.md, seção "Ouvido".
 //!
-//! Primeira entrega: só notas soltas. Intervalos, acordes, arpejos, melodias e duração entram
-//! depois, como novos níveis.
+//! Primeira entrega: notas soltas e intervalos (duas notas seguidas, tocadas pelo aluno na mesma
+//! ordem). Acordes, arpejos, melodias e duração entram depois, como novos níveis.
 
 use crate::leitura::{Contagem, Historico, Sorteio, peso};
 use std::collections::HashSet;
@@ -50,6 +50,49 @@ pub struct Nivel {
     pub referencia: bool,
     /// Intervalo entre as repetições do som, em ms.
     pub intervalo_ms: u32,
+    /// O que soa: uma nota ou um intervalo.
+    pub tipo: Tipo,
+}
+
+/// O que um nível toca.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tipo {
+    /// Uma nota de [`Nivel::classes`] dentro de [`Nivel::faixa`].
+    Nota,
+    /// Duas notas seguidas, separadas por um dos `semitons`.
+    Intervalo {
+        semitons: &'static [u8],
+        /// A primeira nota é sempre o Dó central (`true`) ou uma natural sorteada na faixa.
+        do_central: bool,
+        /// Pode descer (a segunda abaixo da primeira) além de subir.
+        desce: bool,
+    },
+}
+
+/// Nome do intervalo de `semitons` (1 a 12).
+pub fn nome_do_intervalo(semitons: u8) -> &'static str {
+    match semitons {
+        0 => "uníssono",
+        1 => "2ª menor",
+        2 => "2ª maior",
+        3 => "3ª menor",
+        4 => "3ª maior",
+        5 => "4ª justa",
+        6 => "trítono",
+        7 => "5ª justa",
+        8 => "6ª menor",
+        9 => "6ª maior",
+        10 => "7ª menor",
+        11 => "7ª maior",
+        12 => "8ª justa",
+        _ => "intervalo composto",
+    }
+}
+
+/// O intervalo entre as duas notas de um alvo, em semitons, e se sobe.
+pub fn intervalo_de(alvo: &[u8]) -> Option<(u8, bool)> {
+    let [a, b] = alvo else { return None };
+    Some((a.abs_diff(*b), b >= a))
 }
 
 const DO_SOL: &[u8] = &[0, 7];
@@ -71,9 +114,16 @@ const DUAS_OITAVAS: RangeInclusive<u8> = 48..=71;
 /// Três oitavas: do Dó abaixo do central ao Si duas oitavas acima.
 const TRES_OITAVAS: RangeInclusive<u8> = 48..=83;
 
+const INT_DO_1: &[u8] = &[4, 7, 12];
+const INT_DO_2: &[u8] = &[2, 4, 5, 7, 12];
+const INT_DO_3: &[u8] = &[2, 4, 5, 7, 9, 11, 12];
+const TODOS_OS_INTERVALOS: &[u8] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+
 /// A escada: uma nota nova por nível (Dó e Sol, Mi, Fá, Lá, Ré, Si), em qualquer oitava; depois
 /// a oitava certa; depois as pretas uma a uma; por fim mais rápido, mais largo e sem referência.
-pub const NIVEIS: [Nivel; 16] = [
+/// Depois os intervalos (duas notas seguidas, sempre na oitava certa): a partir do Dó central,
+/// do mais fácil de ouvir (3ª maior, 5ª, oitava) aos 12; de qualquer nota; subindo e descendo.
+pub const NIVEIS: [Nivel; 23] = [
     Nivel {
         nome: "Dó e Sol",
         classes: DO_SOL,
@@ -81,6 +131,7 @@ pub const NIVEIS: [Nivel; 16] = [
         oitava_exata: false,
         referencia: true,
         intervalo_ms: 5000,
+        tipo: Tipo::Nota,
     },
     Nivel {
         nome: "+ Mi (Dó, Mi, Sol)",
@@ -89,6 +140,7 @@ pub const NIVEIS: [Nivel; 16] = [
         oitava_exata: false,
         referencia: true,
         intervalo_ms: 5000,
+        tipo: Tipo::Nota,
     },
     Nivel {
         nome: "+ Fá",
@@ -97,6 +149,7 @@ pub const NIVEIS: [Nivel; 16] = [
         oitava_exata: false,
         referencia: true,
         intervalo_ms: 5000,
+        tipo: Tipo::Nota,
     },
     Nivel {
         nome: "+ Lá",
@@ -105,6 +158,7 @@ pub const NIVEIS: [Nivel; 16] = [
         oitava_exata: false,
         referencia: true,
         intervalo_ms: 5000,
+        tipo: Tipo::Nota,
     },
     Nivel {
         nome: "+ Ré",
@@ -113,6 +167,7 @@ pub const NIVEIS: [Nivel; 16] = [
         oitava_exata: false,
         referencia: true,
         intervalo_ms: 5000,
+        tipo: Tipo::Nota,
     },
     Nivel {
         nome: "+ Si: escala de Dó",
@@ -121,6 +176,7 @@ pub const NIVEIS: [Nivel; 16] = [
         oitava_exata: false,
         referencia: true,
         intervalo_ms: 5000,
+        tipo: Tipo::Nota,
     },
     Nivel {
         nome: "Escala de Dó (4 s)",
@@ -129,6 +185,7 @@ pub const NIVEIS: [Nivel; 16] = [
         oitava_exata: false,
         referencia: true,
         intervalo_ms: 4000,
+        tipo: Tipo::Nota,
     },
     Nivel {
         nome: "Escala de Dó, oitava certa (2 oitavas)",
@@ -137,6 +194,7 @@ pub const NIVEIS: [Nivel; 16] = [
         oitava_exata: true,
         referencia: true,
         intervalo_ms: 4000,
+        tipo: Tipo::Nota,
     },
     Nivel {
         nome: "+ Fá♯",
@@ -145,6 +203,7 @@ pub const NIVEIS: [Nivel; 16] = [
         oitava_exata: true,
         referencia: true,
         intervalo_ms: 4000,
+        tipo: Tipo::Nota,
     },
     Nivel {
         nome: "+ Si♭",
@@ -153,6 +212,7 @@ pub const NIVEIS: [Nivel; 16] = [
         oitava_exata: true,
         referencia: true,
         intervalo_ms: 4000,
+        tipo: Tipo::Nota,
     },
     Nivel {
         nome: "+ Dó♯",
@@ -161,6 +221,7 @@ pub const NIVEIS: [Nivel; 16] = [
         oitava_exata: true,
         referencia: true,
         intervalo_ms: 4000,
+        tipo: Tipo::Nota,
     },
     Nivel {
         nome: "+ Mi♭",
@@ -169,6 +230,7 @@ pub const NIVEIS: [Nivel; 16] = [
         oitava_exata: true,
         referencia: true,
         intervalo_ms: 4000,
+        tipo: Tipo::Nota,
     },
     Nivel {
         nome: "+ Sol♯: as 12 notas",
@@ -177,6 +239,7 @@ pub const NIVEIS: [Nivel; 16] = [
         oitava_exata: true,
         referencia: true,
         intervalo_ms: 4000,
+        tipo: Tipo::Nota,
     },
     Nivel {
         nome: "As 12 notas (3 s)",
@@ -185,6 +248,7 @@ pub const NIVEIS: [Nivel; 16] = [
         oitava_exata: true,
         referencia: true,
         intervalo_ms: 3000,
+        tipo: Tipo::Nota,
     },
     Nivel {
         nome: "As 12 notas em 3 oitavas (3 s)",
@@ -193,6 +257,7 @@ pub const NIVEIS: [Nivel; 16] = [
         oitava_exata: true,
         referencia: true,
         intervalo_ms: 3000,
+        tipo: Tipo::Nota,
     },
     Nivel {
         nome: "Sem o Dó de referência (3 s)",
@@ -201,11 +266,114 @@ pub const NIVEIS: [Nivel; 16] = [
         oitava_exata: true,
         referencia: false,
         intervalo_ms: 3000,
+        tipo: Tipo::Nota,
+    },
+    Nivel {
+        nome: "Intervalos do Dó: 3ª maior, 5ª e 8ª",
+        classes: ESCALA_DE_DO,
+        faixa: OITAVA_CENTRAL,
+        oitava_exata: true,
+        referencia: true,
+        intervalo_ms: 5000,
+        tipo: Tipo::Intervalo {
+            semitons: INT_DO_1,
+            do_central: true,
+            desce: false,
+        },
+    },
+    Nivel {
+        nome: "Intervalos do Dó: + 2ª maior e 4ª",
+        classes: ESCALA_DE_DO,
+        faixa: OITAVA_CENTRAL,
+        oitava_exata: true,
+        referencia: true,
+        intervalo_ms: 5000,
+        tipo: Tipo::Intervalo {
+            semitons: INT_DO_2,
+            do_central: true,
+            desce: false,
+        },
+    },
+    Nivel {
+        nome: "Intervalos do Dó: + 6ª e 7ª maiores",
+        classes: ESCALA_DE_DO,
+        faixa: OITAVA_CENTRAL,
+        oitava_exata: true,
+        referencia: true,
+        intervalo_ms: 5000,
+        tipo: Tipo::Intervalo {
+            semitons: INT_DO_3,
+            do_central: true,
+            desce: false,
+        },
+    },
+    Nivel {
+        nome: "Intervalos do Dó: os 12",
+        classes: ESCALA_DE_DO,
+        faixa: OITAVA_CENTRAL,
+        oitava_exata: true,
+        referencia: true,
+        intervalo_ms: 4000,
+        tipo: Tipo::Intervalo {
+            semitons: TODOS_OS_INTERVALOS,
+            do_central: true,
+            desce: false,
+        },
+    },
+    Nivel {
+        nome: "Intervalos de qualquer nota, subindo",
+        classes: ESCALA_DE_DO,
+        faixa: OITAVA_CENTRAL,
+        oitava_exata: true,
+        referencia: true,
+        intervalo_ms: 4000,
+        tipo: Tipo::Intervalo {
+            semitons: TODOS_OS_INTERVALOS,
+            do_central: false,
+            desce: false,
+        },
+    },
+    Nivel {
+        nome: "Intervalos subindo e descendo",
+        classes: ESCALA_DE_DO,
+        faixa: OITAVA_CENTRAL,
+        oitava_exata: true,
+        referencia: true,
+        intervalo_ms: 4000,
+        tipo: Tipo::Intervalo {
+            semitons: TODOS_OS_INTERVALOS,
+            do_central: false,
+            desce: true,
+        },
+    },
+    Nivel {
+        nome: "Intervalos subindo e descendo, sem referência (3 s)",
+        classes: ESCALA_DE_DO,
+        faixa: OITAVA_CENTRAL,
+        oitava_exata: true,
+        referencia: false,
+        intervalo_ms: 3000,
+        tipo: Tipo::Intervalo {
+            semitons: TODOS_OS_INTERVALOS,
+            do_central: false,
+            desce: true,
+        },
     },
 ];
 
-/// Notas que podem soar num nível, dentro da faixa do teclado.
+/// Notas que podem soar num nível (nos de intervalo, as primeiras notas possíveis), dentro da
+/// faixa do teclado.
 pub fn notas_do_nivel(n: &Nivel, teclado: &RangeInclusive<u8>) -> Vec<u8> {
+    if let Tipo::Intervalo {
+        do_central: true, ..
+    } = n.tipo
+    {
+        return if teclado.contains(&REFERENCIA) {
+            vec![REFERENCIA]
+        } else {
+            Vec::new()
+        };
+    }
     n.faixa
         .clone()
         .filter(|m| n.classes.contains(&(m % 12)) && teclado.contains(m))
@@ -255,7 +423,7 @@ impl Resultado {
 /// Uma pergunta respondida.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resposta {
-    pub alvo: u8,
+    pub alvo: Vec<u8>,
     pub resultado: Resultado,
     /// Era uma repetição da fila de erros.
     pub repeticao: bool,
@@ -268,8 +436,13 @@ pub enum Fase {
     Parado,
     /// Começo da rodada: toca o Dó de referência.
     Referencia { ate_ns: u64 },
-    /// O som tocou `audicoes` vezes; a tela está cinza, esperando a tecla.
-    Pergunta { desde_ns: u64, audicoes: u8 },
+    /// O som tocou `audicoes` vezes; a tela está cinza, esperando a tecla. `tocadas`: quantas notas
+    /// do alvo o aluno já acertou, em ordem (no intervalo, a primeira antes da segunda).
+    Pergunta {
+        desde_ns: u64,
+        audicoes: u8,
+        tocadas: usize,
+    },
     /// Acertou: a nota aparece verde no teclado e na pauta.
     Acertou { ate_ns: u64 },
     /// Errou (ou esgotou): mostra a certa e a tocada.
@@ -296,8 +469,8 @@ pub struct Resumo {
     pub meio: usize,
     pub erros: usize,
     pub esgotados: usize,
-    /// Notas erradas ou esgotadas na rodada (sem repetir), em ordem crescente.
-    pub erradas: Vec<u8>,
+    /// Sons errados ou esgotados na rodada (sem repetir), na ordem em que apareceram.
+    pub erradas: Vec<Vec<u8>>,
     pub subiu: bool,
     /// Teve nota pelo teclado do notebook ou mouse: rodada só de treino.
     pub simulada: bool,
@@ -312,21 +485,27 @@ pub struct EstadoOuvido {
     pub liberado: usize,
     /// Quanto tempo o acerto fica à mostra (ajuste do ribbon).
     pub exibir_acerto_ms: u32,
+    /// Histórico das notas soltas, por nota MIDI.
     pub historico: Historico,
+    /// Histórico dos intervalos, pelo tamanho em semitons (1 a 12).
+    pub historico_intervalos: Historico,
     pub fase: Fase,
-    pub alvo: Option<u8>,
+    /// O som da pergunta: uma nota, ou duas (o intervalo, na ordem em que soam). Vazio fora dela.
+    pub alvo: Vec<u8>,
     pub alvo_e_repeticao: bool,
     pub respostas: Vec<Resposta>,
     pub ultimo_resumo: Option<Resumo>,
-    /// Sons que a tela deve tocar agora (a lógica não fala com o áudio).
-    sons: Vec<u8>,
-    fila: Vec<(usize, u8)>,
+    /// Sons que a tela deve tocar agora, cada um uma sequência de notas (a lógica não fala com o
+    /// áudio).
+    sons: Vec<Vec<u8>>,
+    fila: Vec<(usize, Vec<u8>)>,
     aquecimento: Vec<u8>,
     aquecido: bool,
     simulada: bool,
     sorteio: Sorteio,
     pub hoje: u32,
     historico_texto: String,
+    historico_intervalos_texto: String,
 }
 
 impl Default for EstadoOuvido {
@@ -342,8 +521,9 @@ impl EstadoOuvido {
             liberado: 0,
             exibir_acerto_ms: EXIBIR_ACERTO_PADRAO_MS,
             historico: Historico::default(),
+            historico_intervalos: Historico::default(),
             fase: Fase::Parado,
-            alvo: None,
+            alvo: Vec::new(),
             alvo_e_repeticao: false,
             respostas: Vec::new(),
             ultimo_resumo: None,
@@ -355,6 +535,7 @@ impl EstadoOuvido {
             sorteio: Sorteio::novo(semente),
             hoje,
             historico_texto: String::new(),
+            historico_intervalos_texto: String::new(),
         }
     }
 
@@ -375,34 +556,59 @@ impl EstadoOuvido {
         self.historico_texto = self.historico.texto();
     }
 
+    pub fn historico_intervalos_texto(&self) -> &str {
+        &self.historico_intervalos_texto
+    }
+
+    pub fn definir_historico_intervalos(&mut self, h: Historico) {
+        self.historico_intervalos = h;
+        self.historico_intervalos_texto = self.historico_intervalos.texto();
+    }
+
+    /// O nível toca intervalos?
+    pub fn de_intervalo(&self) -> bool {
+        matches!(self.nivel_atual().tipo, Tipo::Intervalo { .. })
+    }
+
+    /// Chave de um alvo no histórico: a nota, ou o tamanho do intervalo em semitons.
+    fn chave(alvo: &[u8]) -> Option<u8> {
+        match alvo {
+            [m] => Some(*m),
+            _ => intervalo_de(alvo).map(|(s, _)| s),
+        }
+    }
+
     /// Ajusta o tempo de exibição do acerto, dentro dos limites.
     pub fn definir_exibir_acerto(&mut self, ms: u32) {
         self.exibir_acerto_ms = ms.clamp(EXIBIR_ACERTO_MIN_MS, EXIBIR_ACERTO_MAX_MS);
     }
 
     /// Tira os sons pendentes (a tela os toca).
-    pub fn sons_a_tocar(&mut self) -> Vec<u8> {
+    pub fn sons_a_tocar(&mut self) -> Vec<Vec<u8>> {
         std::mem::take(&mut self.sons)
     }
 
     /// Pede o Dó de referência (botão "Ouvir o Dó"); não muda a pontuação.
     pub fn ouvir_referencia(&mut self) {
         if self.nivel_atual().referencia {
-            self.sons.push(REFERENCIA);
+            self.sons.push(vec![REFERENCIA]);
         }
     }
 
     /// Toca de novo o som da pergunta sem esperar a repetição: conta como mais uma audição.
     pub fn repetir_agora(&mut self, agora: u64) {
         let intervalo = self.intervalo_ns();
-        if let Fase::Pergunta { desde_ns, audicoes } = &mut self.fase
+        let som = self.alvo.clone();
+        if let Fase::Pergunta {
+            desde_ns, audicoes, ..
+        } = &mut self.fase
             && *audicoes < AUDICOES_MAXIMAS
-            && let Some(m) = self.alvo
+            && !som.is_empty()
         {
             // Desloca o começo para que a próxima repetição automática venha um intervalo depois.
             *desde_ns = agora.saturating_sub(u64::from(*audicoes) * intervalo);
             *audicoes += 1;
-            self.sons.push(m);
+            self.sons.push(som);
         }
     }
 
@@ -413,7 +619,7 @@ impl EstadoOuvido {
 
     pub fn parar(&mut self) {
         self.fase = Fase::Parado;
-        self.alvo = None;
+        self.alvo.clear();
         self.respostas.clear();
         self.fila.clear();
         self.aquecimento.clear();
@@ -438,7 +644,7 @@ impl EstadoOuvido {
             self.notas_de_aquecimento(teclado)
         };
         if self.nivel_atual().referencia {
-            self.sons.push(REFERENCIA);
+            self.sons.push(vec![REFERENCIA]);
             self.fase = Fase::Referencia {
                 ate_ns: agora + REFERENCIA_NS,
             };
@@ -448,6 +654,9 @@ impl EstadoOuvido {
     }
 
     fn notas_de_aquecimento(&self, teclado: &RangeInclusive<u8>) -> Vec<u8> {
+        if self.de_intervalo() {
+            return Vec::new();
+        }
         let notas = notas_do_nivel(self.nivel_atual(), teclado);
         let antes = self.historico.antes_de(self.hoje);
         let mut erradas: Vec<(u8, f32, u32)> = notas
@@ -471,69 +680,134 @@ impl EstadoOuvido {
             self.terminar();
             return;
         }
-        let anterior = self.alvo.take();
+        let anterior = std::mem::take(&mut self.alvo);
         if let Some(pos) = self.fila.iter().position(|(quando, _)| *quando <= i) {
-            self.alvo = Some(self.fila.remove(pos).1);
+            self.alvo = self.fila.remove(pos).1;
             self.alvo_e_repeticao = true;
         } else if let Some(m) = self.aquecimento.pop() {
-            self.alvo = Some(m);
+            self.alvo = vec![m];
             self.alvo_e_repeticao = false;
         } else {
-            let n = self.nivel_atual();
-            let notas = notas_do_nivel(n, teclado);
-            let stats = self.historico.por_nota(None);
-            // Peso pelo histórico; o limite de tempo é o primeiro intervalo.
-            let peso_de = |m: u8| peso(stats.get(&m), n.intervalo_ms);
-            self.alvo = self.sorteio.com_peso(&notas, peso_de, anterior);
+            self.alvo = self.sortear(teclado, &anterior);
             self.alvo_e_repeticao = false;
         }
-        let Some(m) = self.alvo else {
-            // Nenhuma nota do nível cabe no teclado.
+        if self.alvo.is_empty() {
+            // Nada do nível cabe no teclado.
             self.fase = Fase::Parado;
             return;
-        };
-        self.sons.push(m);
+        }
+        self.sons.push(self.alvo.clone());
         self.fase = Fase::Pergunta {
             desde_ns: agora,
             audicoes: 1,
+            tocadas: 0,
         };
+    }
+
+    fn sortear(&mut self, teclado: &RangeInclusive<u8>, anterior: &[u8]) -> Vec<u8> {
+        let n = self.nivel_atual();
+        let primeiras = notas_do_nivel(n, teclado);
+        match n.tipo {
+            Tipo::Nota => {
+                let stats = self.historico.por_nota(None);
+                // Peso pelo histórico; o limite de tempo é o primeiro intervalo.
+                let peso_de = |m: u8| peso(stats.get(&m), n.intervalo_ms);
+                let evitar = match anterior {
+                    [m] => Some(*m),
+                    _ => None,
+                };
+                self.sorteio
+                    .com_peso(&primeiras, peso_de, evitar)
+                    .into_iter()
+                    .collect()
+            }
+            Tipo::Intervalo {
+                semitons, desce, ..
+            } => {
+                let stats = self.historico_intervalos.por_nota(None);
+                let peso_de = |s: u8| peso(stats.get(&s), n.intervalo_ms);
+                let evitar = intervalo_de(anterior).map(|(s, _)| s);
+                // Sorteia o tamanho (pelo histórico), depois a direção e a primeira nota que cabe.
+                for _ in 0..8 {
+                    let Some(s) = self.sorteio.com_peso(semitons, peso_de, evitar) else {
+                        return Vec::new();
+                    };
+                    let sobe = !desce || self.sorteio.ate(2) == 0;
+                    let segunda = |a: u8| {
+                        if sobe {
+                            a.checked_add(s)
+                        } else {
+                            a.checked_sub(s)
+                        }
+                    };
+                    let cabem: Vec<u8> = primeiras
+                        .iter()
+                        .copied()
+                        .filter(|a| segunda(*a).is_some_and(|b| teclado.contains(&b)))
+                        .collect();
+                    if cabem.is_empty() {
+                        continue;
+                    }
+                    let a = cabem[self.sorteio.ate(cabem.len())];
+                    if let Some(b) = segunda(a) {
+                        return vec![a, b];
+                    }
+                }
+                Vec::new()
+            }
+        }
     }
 
     /// Uma tecla foi apertada.
     pub fn nota(&mut self, m: u8, agora: u64, entrada: Entrada) {
-        let Fase::Pergunta { desde_ns, audicoes } = self.fase else {
+        let Fase::Pergunta {
+            desde_ns,
+            audicoes,
+            tocadas,
+        } = self.fase
+        else {
             return;
         };
-        let Some(alvo) = self.alvo else { return };
+        let Some(&esperada) = self.alvo.get(tocadas) else {
+            return;
+        };
         if entrada == Entrada::Simulada {
             self.simulada = true;
         }
-        if confere(self.nivel_atual(), alvo, m) {
-            let ms = agora.saturating_sub(desde_ns) / 1_000_000;
-            let q = quartos(audicoes);
-            self.responder(
-                Resultado::Acerto {
-                    ms,
-                    audicoes,
-                    quartos: q,
-                },
-                entrada,
-            );
-            self.fase = Fase::Acertou {
-                ate_ns: agora + u64::from(self.exibir_acerto_ms) * 1_000_000,
-            };
-        } else {
+        if !confere(self.nivel_atual(), esperada, m) {
             self.responder(Resultado::Erro { tocada: m }, entrada);
             self.revelar(Some(m), agora);
+            return;
         }
+        if tocadas + 1 < self.alvo.len() {
+            self.fase = Fase::Pergunta {
+                desde_ns,
+                audicoes,
+                tocadas: tocadas + 1,
+            };
+            return;
+        }
+        let ms = agora.saturating_sub(desde_ns) / 1_000_000;
+        let q = quartos(audicoes);
+        self.responder(
+            Resultado::Acerto {
+                ms,
+                audicoes,
+                quartos: q,
+            },
+            entrada,
+        );
+        self.fase = Fase::Acertou {
+            ate_ns: agora + u64::from(self.exibir_acerto_ms) * 1_000_000,
+        };
     }
 
     fn revelar(&mut self, tocada: Option<u8>, agora: u64) {
-        if let Some(alvo) = self.alvo {
+        if !self.alvo.is_empty() {
             let volta = self.respostas.len() + 2 + self.sorteio.ate(2);
-            self.fila.push((volta, alvo));
+            self.fila.push((volta, self.alvo.clone()));
             // Na revelação o som toca mais uma vez, junto com a resposta à mostra.
-            self.sons.push(alvo);
+            self.sons.push(self.alvo.clone());
         }
         self.fase = Fase::Revelando {
             tocada,
@@ -542,23 +816,35 @@ impl EstadoOuvido {
     }
 
     fn responder(&mut self, resultado: Resultado, entrada: Entrada) {
-        let Some(alvo) = self.alvo else { return };
+        let alvo = self.alvo.clone();
+        let Some(chave) = Self::chave(&alvo) else {
+            return;
+        };
         if entrada == Entrada::Midi && !self.simulada {
-            self.historico
-                .registrar(self.hoje, alvo, |c: &mut Contagem| {
-                    c.tentativas += 1;
-                    match &resultado {
-                        Resultado::Acerto { ms, quartos, .. } => {
-                            c.soma_ms += ms;
-                            if *quartos < 4 {
-                                // "Lento": acertou, mas precisou ouvir de novo.
-                                c.lentos += 1;
-                            }
+            let intervalo = alvo.len() > 1;
+            let historico = if intervalo {
+                &mut self.historico_intervalos
+            } else {
+                &mut self.historico
+            };
+            historico.registrar(self.hoje, chave, |c: &mut Contagem| {
+                c.tentativas += 1;
+                match &resultado {
+                    Resultado::Acerto { ms, quartos, .. } => {
+                        c.soma_ms += ms;
+                        if *quartos < 4 {
+                            // "Lento": acertou, mas precisou ouvir de novo.
+                            c.lentos += 1;
                         }
-                        Resultado::Erro { .. } | Resultado::Esgotou => c.erros += 1,
                     }
-                });
-            self.historico_texto = self.historico.texto();
+                    Resultado::Erro { .. } | Resultado::Esgotou => c.erros += 1,
+                }
+            });
+            if intervalo {
+                self.historico_intervalos_texto = self.historico_intervalos.texto();
+            } else {
+                self.historico_texto = self.historico.texto();
+            }
         }
         self.respostas.push(Resposta {
             alvo,
@@ -572,7 +858,11 @@ impl EstadoOuvido {
         let intervalo = self.intervalo_ns();
         match self.fase {
             Fase::Referencia { ate_ns } if agora >= ate_ns => self.proxima(agora, teclado),
-            Fase::Pergunta { desde_ns, audicoes } => {
+            Fase::Pergunta {
+                desde_ns,
+                audicoes,
+                tocadas,
+            } => {
                 let devido = desde_ns.saturating_add(u64::from(audicoes) * intervalo);
                 if agora < devido {
                     return;
@@ -587,11 +877,12 @@ impl EstadoOuvido {
                     };
                     self.responder(Resultado::Esgotou, entrada);
                     self.revelar(None, agora);
-                } else if let Some(m) = self.alvo {
-                    self.sons.push(m);
+                } else if !self.alvo.is_empty() {
+                    self.sons.push(self.alvo.clone());
                     self.fase = Fase::Pergunta {
                         desde_ns,
                         audicoes: audicoes + 1,
+                        tocadas,
                     };
                 }
             }
@@ -645,15 +936,14 @@ impl EstadoOuvido {
             .sum();
         let maximo = (self.respostas.len().max(1) * 4) as u32;
         let aproveitamento = quartos * 100 / maximo;
-        let mut erradas: Vec<u8> = self
+        let mut vistas: HashSet<Vec<u8>> = HashSet::new();
+        let erradas: Vec<Vec<u8>> = self
             .respostas
             .iter()
             .filter(|r| r.resultado.quartos() == 0)
-            .map(|r| r.alvo)
-            .collect::<HashSet<u8>>()
-            .into_iter()
+            .filter(|r| vistas.insert(r.alvo.clone()))
+            .map(|r| r.alvo.clone())
             .collect();
-        erradas.sort_unstable();
         let subiu = !self.simulada
             && aproveitamento >= APROVEITAMENTO_PARA_SUBIR
             && self.nivel + 1 < NIVEIS.len();
@@ -675,7 +965,7 @@ impl EstadoOuvido {
             simulada: self.simulada,
         });
         self.fase = Fase::Resumo;
-        self.alvo = None;
+        self.alvo.clear();
         self.fila.clear();
     }
 }
@@ -694,6 +984,7 @@ pub fn pontos_em_texto(quartos: u8) -> &'static str {
 #[cfg(test)]
 mod testes {
     use super::*;
+    use crate::leitura::natural;
 
     const TECLADO: RangeInclusive<u8> = 36..=96;
     const S: u64 = 1_000_000_000;
@@ -709,7 +1000,7 @@ mod testes {
         o.comecar(t0, &TECLADO, 20261209);
         assert_eq!(
             o.sons_a_tocar(),
-            vec![REFERENCIA],
+            vec![vec![REFERENCIA]],
             "a rodada começa pelo Dó"
         );
         let t = t0 + REFERENCIA_NS;
@@ -717,7 +1008,7 @@ mod testes {
         assert!(matches!(o.fase, Fase::Pergunta { audicoes: 1, .. }));
         let sons = o.sons_a_tocar();
         assert_eq!(sons.len(), 1);
-        assert_eq!(Some(sons[0]), o.alvo);
+        assert_eq!(sons[0], o.alvo);
         t
     }
 
@@ -748,11 +1039,15 @@ mod testes {
     #[test]
     fn intervalo_comeca_em_5_s_e_cai_para_3() {
         assert_eq!(NIVEIS[0].intervalo_ms, 5000);
-        assert!(
-            NIVEIS
-                .windows(2)
-                .all(|w| w[1].intervalo_ms <= w[0].intervalo_ms)
-        );
+        // Cada escada (notas, intervalos) recomeça em 5 s e só aperta.
+        for escada in [&NIVEIS[..16], &NIVEIS[16..]] {
+            assert_eq!(escada[0].intervalo_ms, 5000);
+            assert!(
+                escada
+                    .windows(2)
+                    .all(|w| w[1].intervalo_ms <= w[0].intervalo_ms)
+            );
+        }
         assert_eq!(NIVEIS[NIVEIS.len() - 1].intervalo_ms, 3000);
         assert!(!NIVEIS[NIVEIS.len() - 1].referencia);
     }
@@ -769,7 +1064,7 @@ mod testes {
     fn acerto_de_primeira_vale_1() {
         let mut o = estado();
         let t = ate_a_pergunta(&mut o);
-        let alvo = o.alvo.expect("há pergunta");
+        let alvo = o.alvo[0];
         o.nota(alvo + 12, t + S, Entrada::Midi);
         assert_eq!(
             o.respostas[0].resultado,
@@ -786,14 +1081,14 @@ mod testes {
     fn repete_a_cada_intervalo_e_cai_para_tres_quartos_e_meio() {
         let mut o = estado();
         let t = ate_a_pergunta(&mut o);
-        let alvo = o.alvo.expect("há pergunta");
+        let alvo = o.alvo[0];
         o.atualizar(t + 4 * S, &TECLADO);
         assert!(o.sons_a_tocar().is_empty(), "antes de 5 s não repete");
         o.atualizar(t + 5 * S, &TECLADO);
-        assert_eq!(o.sons_a_tocar(), vec![alvo]);
+        assert_eq!(o.sons_a_tocar(), vec![vec![alvo]]);
         assert!(matches!(o.fase, Fase::Pergunta { audicoes: 2, .. }));
         o.atualizar(t + 10 * S, &TECLADO);
-        assert_eq!(o.sons_a_tocar(), vec![alvo]);
+        assert_eq!(o.sons_a_tocar(), vec![vec![alvo]]);
         o.nota(alvo, t + 11 * S, Entrada::Midi);
         assert_eq!(o.respostas[0].resultado.quartos(), 2);
     }
@@ -802,14 +1097,18 @@ mod testes {
     fn na_quarta_audicao_revela_e_vale_zero() {
         let mut o = estado();
         let t = ate_a_pergunta(&mut o);
-        let alvo = o.alvo.expect("há pergunta");
+        let alvo = o.alvo[0];
         o.atualizar(t + 5 * S, &TECLADO);
         o.atualizar(t + 10 * S, &TECLADO);
         o.sons_a_tocar();
         o.atualizar(t + 15 * S, &TECLADO);
         assert_eq!(o.respostas[0].resultado, Resultado::Esgotou);
         assert!(matches!(o.fase, Fase::Revelando { tocada: None, .. }));
-        assert_eq!(o.sons_a_tocar(), vec![alvo], "a revelação toca o som junto");
+        assert_eq!(
+            o.sons_a_tocar(),
+            vec![vec![alvo]],
+            "a revelação toca o som junto"
+        );
         assert_eq!(o.historico.por_nota(None)[&alvo].erros, 1);
     }
 
@@ -817,7 +1116,7 @@ mod testes {
     fn erro_revela_na_hora_e_a_nota_volta_depois_de_2_ou_3() {
         let mut o = estado();
         let t = ate_a_pergunta(&mut o);
-        let alvo = o.alvo.expect("há pergunta");
+        let alvo = o.alvo[0];
         let errada = if alvo.is_multiple_of(12) { 62 } else { 61 };
         o.nota(errada, t + S, Entrada::Midi);
         assert!(matches!(o.fase, Fase::Revelando { tocada: Some(e), .. } if e == errada));
@@ -831,10 +1130,10 @@ mod testes {
             o.sons_a_tocar();
             if o.alvo_e_repeticao {
                 voltou = Some(i);
-                assert_eq!(o.alvo, Some(alvo));
+                assert_eq!(o.alvo, vec![alvo]);
                 break;
             }
-            let a = o.alvo.expect("há pergunta");
+            let a = o.alvo[0];
             o.nota(a, agora, Entrada::Midi);
         }
         assert!(matches!(voltou, Some(3) | Some(4)), "{voltou:?}");
@@ -845,7 +1144,7 @@ mod testes {
         let mut o = estado();
         o.definir_exibir_acerto(5_000);
         let t = ate_a_pergunta(&mut o);
-        o.nota(o.alvo.expect("há pergunta"), t, Entrada::Midi);
+        o.nota(o.alvo[0], t, Entrada::Midi);
         o.atualizar(t + 4 * S, &TECLADO);
         assert!(matches!(o.fase, Fase::Acertou { .. }));
         o.atualizar(t + 5 * S, &TECLADO);
@@ -862,9 +1161,13 @@ mod testes {
         let mut agora = ate_a_pergunta(o);
         while o.rodando() {
             match o.fase {
-                Fase::Pergunta { audicoes: a, .. } if a >= audicoes => {
-                    let alvo = o.alvo.expect("há pergunta");
-                    o.nota(alvo, agora, entrada);
+                Fase::Pergunta {
+                    audicoes: a,
+                    tocadas,
+                    ..
+                } if a >= audicoes => {
+                    let m = o.alvo[tocadas];
+                    o.nota(m, agora, entrada);
                 }
                 _ => {
                     agora += S / 2;
@@ -928,5 +1231,107 @@ mod testes {
         o.sons_a_tocar();
         o.ouvir_referencia();
         assert!(o.sons_a_tocar().is_empty());
+    }
+
+    fn nivel_de_intervalo(o: &mut EstadoOuvido, nome: &str) {
+        let i = NIVEIS
+            .iter()
+            .position(|n| n.nome == nome)
+            .expect("nível existe");
+        o.escolher_nivel(i);
+    }
+
+    #[test]
+    fn intervalos_vem_depois_das_notas_e_comecam_pelo_do() {
+        let primeiro = NIVEIS
+            .iter()
+            .position(|n| matches!(n.tipo, Tipo::Intervalo { .. }))
+            .expect("tem intervalos");
+        assert_eq!(primeiro, 16);
+        assert!(
+            NIVEIS[primeiro..]
+                .iter()
+                .all(|n| matches!(n.tipo, Tipo::Intervalo { .. }) && n.oitava_exata)
+        );
+        let mut o = estado();
+        nivel_de_intervalo(&mut o, "Intervalos do Dó: 3ª maior, 5ª e 8ª");
+        for _ in 0..30 {
+            let a = o.sortear(&TECLADO, &[]);
+            assert_eq!(a[0], 60);
+            assert!(matches!(a[1], 64 | 67 | 72), "{a:?}");
+        }
+    }
+
+    #[test]
+    fn intervalo_pede_as_duas_notas_na_ordem() {
+        let mut o = estado();
+        nivel_de_intervalo(&mut o, "Intervalos do Dó: 3ª maior, 5ª e 8ª");
+        let t = ate_a_pergunta(&mut o);
+        let alvo = o.alvo.clone();
+        assert_eq!(alvo.len(), 2);
+        o.nota(alvo[0], t + S, Entrada::Midi);
+        assert!(matches!(o.fase, Fase::Pergunta { tocadas: 1, .. }));
+        o.nota(alvo[1], t + 2 * S, Entrada::Midi);
+        assert_eq!(o.respostas[0].resultado.quartos(), 4);
+        assert_eq!(o.respostas[0].alvo, alvo);
+        let (s, sobe) = intervalo_de(&alvo).expect("é intervalo");
+        assert!(sobe);
+        assert_eq!(o.historico_intervalos.por_nota(None)[&s].tentativas, 1);
+        assert!(
+            o.historico.dias.is_empty(),
+            "intervalo não suja o histórico das notas"
+        );
+    }
+
+    #[test]
+    fn intervalo_fora_de_ordem_e_erro() {
+        let mut o = estado();
+        nivel_de_intervalo(&mut o, "Intervalos do Dó: 3ª maior, 5ª e 8ª");
+        let t = ate_a_pergunta(&mut o);
+        let alvo = o.alvo.clone();
+        o.nota(alvo[1], t + S, Entrada::Midi);
+        assert!(matches!(o.fase, Fase::Revelando { tocada: Some(m), .. } if m == alvo[1]));
+        assert_eq!(o.sons_a_tocar(), vec![alvo]);
+    }
+
+    #[test]
+    fn subindo_e_descendo_cabe_no_teclado_e_sorteia_os_dois_lados() {
+        let mut o = estado();
+        nivel_de_intervalo(&mut o, "Intervalos subindo e descendo");
+        let teclado = 36..=96;
+        let (mut sobe, mut desce) = (0, 0);
+        for _ in 0..200 {
+            let a = o.sortear(&teclado, &[]);
+            let (s, cima) = intervalo_de(&a).expect("é intervalo");
+            assert!((1..=12).contains(&s));
+            assert!(a.iter().all(|m| teclado.contains(m)));
+            assert!(natural(a[0]), "a primeira é natural");
+            if cima {
+                sobe += 1;
+            } else {
+                desce += 1;
+            }
+        }
+        assert!(sobe > 50 && desce > 50, "{sobe} {desce}");
+    }
+
+    #[test]
+    fn rodada_de_intervalos_de_primeira_sobe() {
+        let mut o = estado();
+        nivel_de_intervalo(&mut o, "Intervalos do Dó: 3ª maior, 5ª e 8ª");
+        let antes = o.nivel;
+        rodada(&mut o, 1, Entrada::Midi);
+        let r = o.ultimo_resumo.clone().expect("rodada terminada");
+        assert_eq!(r.aproveitamento, 100);
+        assert_eq!(o.nivel, antes + 1);
+    }
+
+    #[test]
+    fn nomes_dos_intervalos() {
+        assert_eq!(nome_do_intervalo(4), "3ª maior");
+        assert_eq!(nome_do_intervalo(6), "trítono");
+        assert_eq!(nome_do_intervalo(12), "8ª justa");
+        assert_eq!(intervalo_de(&[67, 60]), Some((7, false)));
+        assert_eq!(intervalo_de(&[60]), None);
     }
 }

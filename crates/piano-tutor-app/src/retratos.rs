@@ -187,6 +187,7 @@ pub fn retrato_ouvido(o: &EstadoOuvido) -> String {
         .por("liberado", o.liberado)
         .por("exibir_acerto_ms", o.exibir_acerto_ms)
         .por("historico", o.historico_texto())
+        .por("historico_intervalos", o.historico_intervalos_texto())
         .texto()
 }
 
@@ -202,6 +203,9 @@ pub fn aplicar_ouvido(o: &mut EstadoOuvido, t: &str) {
     );
     o.definir_historico(Historico::de_texto(
         &kv.ler::<String>("historico").unwrap_or_default(),
+    ));
+    o.definir_historico_intervalos(Historico::de_texto(
+        &kv.ler::<String>("historico_intervalos").unwrap_or_default(),
     ));
 }
 
