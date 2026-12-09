@@ -12,6 +12,7 @@ use crate::ouvido::{
 use crate::pauta_leitura::{self, NotaDesenhada};
 use crate::som::ServicoSom;
 use crate::tela_espelho::{desenhar_teclado_embutido, processar_teclado_do_pc};
+use crate::tela_leitura::{botoes_de_nivel, tecla_de_nivel};
 use bancada_casca::egui::{
     Align2, Color32, ComboBox, CornerRadius, FontId, Key, RichText, ScrollArea, Sense, Slider, Ui,
     vec2,
@@ -108,6 +109,10 @@ pub fn desenhar_tela(
         }
         _ => espelho.limpar_guias(),
     }
+    // PgUp/PgDn: nível anterior/próximo (fora da rodada); o Enter começa.
+    if let Some(proximo) = tecla_de_nivel(ui) {
+        o.ir_ao_nivel_vizinho(proximo);
+    }
     if !ui.ctx().egui_wants_keyboard_input() {
         if ui.input(|i| i.key_pressed(Key::Enter)) {
             match o.fase {
@@ -169,6 +174,9 @@ fn desenhar_controles(ui: &mut Ui, o: &mut EstadoOuvido, agora: u64, faixa: &Ran
             });
         if escolhido != o.nivel {
             o.escolher_nivel(escolhido);
+        }
+        if let Some(proximo) = botoes_de_nivel(ui, o.nivel, NIVEIS.len(), o.rodando()) {
+            o.ir_ao_nivel_vizinho(proximo);
         }
         let n = o.nivel_atual();
         ui.label(
@@ -499,4 +507,58 @@ fn desenhar_mais_erradas(ui: &mut Ui, o: &EstadoOuvido, nomes: ConfigNomes) {
         .map(|(m, taxa, _)| format!("{} ({:.0}%)", rotulo(*m), taxa * 100.0))
         .collect();
     ui.label(format!("{}.", t.join(", ")));
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crate::som::apoio_testes::servico;
+    use bancada_casca::egui::{Context, Event, Modifiers, Pos2, RawInput, Rect, vec2};
+    use piano_tutor_audio::RelogioManual;
+    use piano_tutor_core::tempo::Relogio;
+    use std::sync::Arc;
+
+    fn quadro(
+        ctx: &Context,
+        o: &mut EstadoOuvido,
+        espelho: &mut EstadoEspelho,
+        som: &mut ServicoSom,
+        tecla: Key,
+    ) {
+        let entrada = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+            events: vec![Event::Key {
+                key: tecla,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        ctx.run_ui(entrada, |ui| desenhar_tela(ui, o, espelho, som))
+            .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn pgdn_e_pgup_trocam_o_nivel_e_o_enter_comeca_a_rodada() {
+        let ctx = Context::default();
+        let (mut som, _motor) = servico(Arc::new(RelogioManual::novo()) as Arc<dyn Relogio>);
+        let mut espelho = EstadoEspelho::novo();
+        let mut o = EstadoOuvido::novo(7, 20261209);
+        let mut apertar = |o: &mut EstadoOuvido, tecla| {
+            quadro(&ctx, o, &mut espelho, &mut som, tecla);
+        };
+        apertar(&mut o, Key::PageDown);
+        apertar(&mut o, Key::PageDown);
+        assert_eq!(o.nivel, 2);
+        apertar(&mut o, Key::PageUp);
+        assert_eq!(o.nivel, 1, "PgUp volta um nível");
+        assert!(!o.rodando(), "trocar de nível não começa a rodada");
+        apertar(&mut o, Key::Enter);
+        assert!(o.rodando(), "o Enter começa");
+        apertar(&mut o, Key::PageUp);
+        assert_eq!(o.nivel, 1, "durante a rodada, PgUp não troca o nível");
+        assert!(o.rodando());
+    }
 }

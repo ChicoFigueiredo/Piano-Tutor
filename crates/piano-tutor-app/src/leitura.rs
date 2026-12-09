@@ -573,6 +573,25 @@ impl EstadoLeitura {
         self.parar();
     }
 
+    /// PgUp/PgDn: vai ao nível anterior (`proximo = false`) ou ao próximo, liberado ou não,
+    /// como no menu de níveis. Não sai dos extremos nem interrompe uma rodada em andamento
+    /// (pare antes); o Enter começa a rodada no nível escolhido. Diz se mudou.
+    pub fn ir_ao_nivel_vizinho(&mut self, proximo: bool) -> bool {
+        if self.rodando() {
+            return false;
+        }
+        let alvo = if proximo {
+            self.nivel + 1
+        } else {
+            self.nivel.wrapping_sub(1)
+        };
+        if alvo >= NIVEIS.len() {
+            return false;
+        }
+        self.escolher_nivel(alvo);
+        true
+    }
+
     pub fn parar(&mut self) {
         self.fase = Fase::Parado;
         self.alvo.clear();
@@ -1024,6 +1043,35 @@ mod testes {
         responder_rodada(&mut e, 17, Entrada::Midi);
         assert!(!e.ultimo_resumo.expect("resumo").subiu);
         assert_eq!(e.nivel, 0);
+    }
+
+    #[test]
+    fn pgup_pgdn_andam_um_nivel_sem_sair_dos_extremos_nem_cortar_a_rodada() {
+        let mut e = estado();
+        assert_eq!(e.nivel, 0);
+        assert!(
+            !e.ir_ao_nivel_vizinho(false),
+            "não há nível antes do primeiro"
+        );
+        assert!(e.ir_ao_nivel_vizinho(true));
+        assert_eq!(e.nivel, 1, "PgDn: próximo, mesmo ainda não liberado");
+        assert!(e.ir_ao_nivel_vizinho(false));
+        assert_eq!(e.nivel, 0, "PgUp: volta");
+        e.escolher_nivel(NIVEIS.len() - 1);
+        assert!(
+            !e.ir_ao_nivel_vizinho(true),
+            "não há nível depois do último"
+        );
+        assert_eq!(e.nivel, NIVEIS.len() - 1);
+        e.escolher_nivel(1);
+        e.comecar(100_000_000_000, &TECLADO, 20261209);
+        assert!(e.rodando());
+        assert!(
+            !e.ir_ao_nivel_vizinho(false),
+            "rodada em andamento não é cortada"
+        );
+        assert!(e.rodando());
+        assert_eq!(e.nivel, 1);
     }
 
     #[test]
